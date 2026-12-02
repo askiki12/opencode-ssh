@@ -1028,7 +1028,7 @@ export function createSshTools(
           command = requireString(input.command, "command");
           connection = dependencies.manager.getInfo(sshId);
         } catch (error) {
-          throw toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
 
         if (dependencies.assertPermission) {
@@ -1087,7 +1087,7 @@ export function createSshTools(
               : {}),
           };
         } catch (error) {
-          throw toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
 
         let result: ExecResult;
@@ -1354,7 +1354,6 @@ export function createSshTools(
                 hint: "Fix the glob pattern and retry. Use **/*.ts for recursion.",
                 executionMayHaveStarted: false,
               }),
-              "SSH_INVALID_INPUT",
             );
           }
           toToolError(error);
@@ -1464,7 +1463,6 @@ export function createSshTools(
                 hint: "Fix the include glob and retry. It matches file names only, for example *.ts.",
                 executionMayHaveStarted: false,
               }),
-              "SSH_INVALID_INPUT",
             );
           }
           toToolError(error);
@@ -1800,7 +1798,7 @@ export function createSshTools(
         try {
           parsed = parseWatchInput(input, dependencies.config);
         } catch (error) {
-          throw toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
 
         const watchSshIds = new Set(
@@ -1832,9 +1830,7 @@ export function createSshTools(
             notify: parsed.notify,
           });
         } catch (error) {
-          throw error instanceof SshOperationError
-            ? toToolError(error)
-            : toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
 
         return {
@@ -1869,7 +1865,7 @@ export function createSshTools(
             throw new InvalidInputError("Pass exactly one of notifier_id or watch_id.");
           }
         } catch (error) {
-          throw toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
 
         if (notifierId !== undefined) {
@@ -1898,7 +1894,7 @@ export function createSshTools(
             watchId as string,
           );
         } catch (error) {
-          throw toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
         return {
           content: result.removed
@@ -1928,7 +1924,7 @@ export function createSshTools(
             throw new InvalidInputError("Use either notifier_id or watch_id, not both.");
           }
         } catch (error) {
-          throw toToolError(error, "SSH_INVALID_INPUT");
+          throw toToolError(error);
         }
 
         const result = dependencies.watches.list(context.sessionID, {
@@ -2182,10 +2178,7 @@ export function createSshTools(
   }));
 }
 
-function toToolError(
-  error: unknown,
-  fallbackCode: "SSH_INVALID_INPUT" | "SSH_INTERNAL_ERROR" = "SSH_INTERNAL_ERROR",
-): never {
+function toToolError(error: unknown): never {
   if (error instanceof SshOperationError) {
     const metadata: Record<string, unknown> = {
       errorCode: error.code,
@@ -2212,9 +2205,7 @@ function toToolError(
     throw new ToolError({ message, metadata });
   }
 
-  const invalid =
-    error instanceof InvalidInputError ||
-    fallbackCode === "SSH_INVALID_INPUT";
+  const invalid = error instanceof InvalidInputError;
   const code = invalid ? "SSH_INVALID_INPUT" : "SSH_INTERNAL_ERROR";
   const hint = invalid
     ? "Fix the tool input and retry."

@@ -1813,6 +1813,26 @@ async function main() {
       false,
     );
 
+    // Every tool must carry the SSH error metadata, not only exec.
+    const missingRead = await requiredTool(byName, "read")
+      .execute({ ssh_id: "ssh_missing", path: "/etc/hosts" }, context)
+      .catch((error: unknown) => error);
+    if (!(missingRead instanceof ToolError)) {
+      throw new Error("expected a ToolError from read without a connection");
+    }
+    assert.equal(missingRead.metadata?.errorCode, "SSH_NOT_CONNECTED");
+    assert.equal(missingRead.metadata?.retryable, true);
+
+    // Invalid input is marked explicitly and must not look retryable.
+    const emptyPath = await requiredTool(byName, "read")
+      .execute({ ssh_id: toolSshId, path: "" }, context)
+      .catch((error: unknown) => error);
+    if (!(emptyPath instanceof ToolError)) {
+      throw new Error("expected a ToolError for an empty path");
+    }
+    assert.equal(emptyPath.metadata?.errorCode, "SSH_INVALID_INPUT");
+    assert.equal(emptyPath.metadata?.retryable, false);
+
     const timeoutToolError = await requiredTool(byName, "exec")
       .execute(
         {
