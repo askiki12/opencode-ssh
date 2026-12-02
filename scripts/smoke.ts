@@ -2036,8 +2036,8 @@ async function runWatchServiceSmoke(): Promise<void> {
     const created = await service.createNotifier({
       ...base,
       targets: [
-        { kind: "job", sshId: "ssh_test", jobId: "job_a", watchAfterReady: false },
-        { kind: "job", sshId: "ssh_test", jobId: "job_b", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_test", jobId: "job_a" },
+        { kind: "job", sshId: "ssh_test", jobId: "job_b" },
       ],
       watchIds: [],
     });
@@ -2057,7 +2057,6 @@ async function runWatchServiceSmoke(): Promise<void> {
               sshId: "ssh_test",
               jobId: "job_a",
               logPath: "/other.log",
-              watchAfterReady: false,
             },
           ],
           watchIds: [],
@@ -2097,7 +2096,6 @@ async function runWatchServiceSmoke(): Promise<void> {
           kind: "job",
           sshId: "ssh_test",
           jobId: "job_c",
-          watchAfterReady: false,
           ready: {
             command: "ready-ok",
             timeoutMs: 2_000,
@@ -2121,7 +2119,7 @@ async function runWatchServiceSmoke(): Promise<void> {
       ...base,
       sessionID: "ses_watch_b",
       targets: [
-        { kind: "job", sshId: "ssh_test", jobId: "job_d", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_test", jobId: "job_d" },
       ],
       watchIds: [],
     });
@@ -2220,19 +2218,15 @@ async function runWatchServiceSmoke(): Promise<void> {
             stableMs: 0,
           },
           failure: { regex: "FATAL" },
-          watchAfterReady: true,
         },
       ],
     });
     await waitFor(() => processNotices.length >= 1);
     assert.equal(processNotices[0]?.event, "ready");
+    assert.equal(processNotices[0]?.state, "completed");
     alive = false;
-    await waitFor(() => processNotices.length >= 2);
-    assert.equal(processNotices[1]?.event, "failed");
-    assert.match(
-      processNotices[1]?.targets[0]?.message ?? "",
-      /service exited/,
-    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(processNotices.length, 1);
   } finally {
     processService.dispose();
   }
@@ -2381,23 +2375,6 @@ async function runWatchToolSmoke(
           {
             targets: [
               {
-                kind: "job",
-                ssh_id: "ssh_tool",
-                job_id: "job_tool",
-                watch_after_ready: true,
-              },
-            ],
-          },
-          context,
-        ),
-      /requires .*ready/,
-    );
-    await assert.rejects(
-      () =>
-        requiredTool(tools, "watch").execute(
-          {
-            targets: [
-              {
                 kind: "process",
                 ssh_id: "ssh_tool",
                 pid: 1,
@@ -2538,7 +2515,6 @@ async function runWatchLogSmoke(): Promise<void> {
           sshId: "ssh_log",
           jobId: "job_log",
           failure: { regex: "ERROR" },
-          watchAfterReady: false,
         },
       ],
     });
@@ -2610,8 +2586,8 @@ async function runWatchDisconnectSmoke(): Promise<void> {
       notify: { logLines: 10, logScope: "failed" },
       watchIds: [],
       targets: [
-        { kind: "job", sshId: "ssh_a", jobId: "job_x", watchAfterReady: false },
-        { kind: "job", sshId: "ssh_b", jobId: "job_y", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_a", jobId: "job_x" },
+        { kind: "job", sshId: "ssh_b", jobId: "job_y" },
       ],
     });
     const canceled = service.cancelBySshId("ssh_a");
@@ -2650,7 +2626,7 @@ async function runWatchDisconnectSmoke(): Promise<void> {
       notify: { logLines: 10, logScope: "failed" },
       watchIds: [],
       targets: [
-        { kind: "job", sshId: "ssh_a", jobId: "job_x", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_a", jobId: "job_x" },
       ],
     });
     const closed = service.cancelBySshId("ssh_a");
@@ -2714,8 +2690,8 @@ async function runWatchJobStopSmoke(): Promise<void> {
       notify: { logLines: 10, logScope: "failed" },
       watchIds: [],
       targets: [
-        { kind: "job", sshId: "ssh_s", jobId: "job_s", watchAfterReady: false },
-        { kind: "job", sshId: "ssh_t", jobId: "job_t", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_s", jobId: "job_s" },
+        { kind: "job", sshId: "ssh_t", jobId: "job_t" },
       ],
     });
     const canceled = service.cancelByJob("ssh_s", "job_s");
@@ -2757,7 +2733,7 @@ async function runWatchJobStopSmoke(): Promise<void> {
       notify: { logLines: 10, logScope: "failed" },
       watchIds: [],
       targets: [
-        { kind: "job", sshId: "ssh_s", jobId: "job_s", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_s", jobId: "job_s" },
       ],
     });
     const watchedId = observed.watches[0]!.watchId;
@@ -2788,7 +2764,7 @@ async function runWatchJobStopSmoke(): Promise<void> {
       notify: { logLines: 10, logScope: "failed" },
       watchIds: [],
       targets: [
-        { kind: "job", sshId: "ssh_s", jobId: "job_s", watchAfterReady: false },
+        { kind: "job", sshId: "ssh_s", jobId: "job_s" },
       ],
     });
     const suppressedWatchId = suppressed.watches[0]!.watchId;

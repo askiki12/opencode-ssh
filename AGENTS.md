@@ -89,7 +89,7 @@ Use the job tools when a task should outlive one tool call (training, builds, mi
 - States: `starting`, `running`, `finished`, `stopped`, `lost` (process gone or the pid no longer belongs to the job), `corrupt` (missing or invalid `meta.json`).
 - `ssh_job_stop` sends SIGTERM, then SIGKILL to the process group. It refuses when the pid no longer belongs to the job. There is no separate `job_kill`; cancelling a tool call does not stop a job, and with setsid disconnecting does not either.
 - `ssh_job_start` runs as the SSH login user. It has no `sudo` / `as_user` option and does not use the connection's stored sudo password; use NOPASSWD or `ssh_exec` for privileged work.
-- Clean up finished jobs with `ssh_remove` on `job_dir` (use `dry_run` first).
+- `job_dir` and its `output.log` are kept for later inspection. Do not remove a `job_dir` unless the user asks; cleanup is the user's call.
 - Environment variables go inline: `export FOO=bar && python train.py`.
 - Jobs survive disconnect and reconnect when the remote has `setsid` (most Linux/BSD); without `setsid` (for example base macOS) detachment is best-effort. State lives under `~/.opencode-ssh/jobs/` on the remote.
 - Only the **host process** is tracked. Containers keep their own lifecycle: stopping a job may leave the container running, so decide separately whether to stop or keep it (`docker ps`, `docker stop`).
@@ -100,7 +100,7 @@ Use the job tools when a task should outlive one tool call (training, builds, mi
 - `ssh_job_start` does not create a watch. Call `ssh_watch` explicitly when a notification is needed.
 - `ssh_watch` creates a notifier over one or more targets. Every target carries its own `ssh_id`, so one notifier can span hosts.
 - A job target needs only `ssh_id` and `job_id`; its log path and name default from the job registry. A process target needs `pid` or `pid_file`; use `log_path` for regex conditions or log tails. `log_path` and `pid_file` must be absolute or `~/...`.
-- Use `ready` (`command` or log `regex`) for service startup, `success` / `failure` for exit codes or explicit log markers, and `watch_after_ready: true` to keep watching after readiness.
+- Use `ready` (`command` or log `regex`) for service startup and `success` / `failure` for exit codes or explicit log markers. A ready condition ends the watch, so create a new watch afterwards if you need to keep observing.
 - `mode: "all"` waits for every target. `mode: "first"` notifies on the first terminal target. `fail_fast: true` notifies on the first failure but does not stop the targets.
 - On `fail_fast`, `mode: "first"`, or a notifier timeout, remaining watches are released from the notifier; they become `detached` when no other notifier references them. The notification includes `remainingWatchIds`; reuse them with `ssh_watch({ watch_ids: [...] })`.
 - `ssh_unwatch({ notifier_id })` closes the notifier and releases watches without destroying them. `ssh_unwatch({ watch_id })` destroys a detached or terminal watch only when it has no notifier references.

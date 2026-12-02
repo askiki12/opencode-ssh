@@ -377,7 +377,7 @@ sudo 示例（需要 profile 或连接上保存了 `sudo_password`）：
 - 长任务应使用 job，而不是把 `ssh_exec` 的 `timeout_ms` 调到几小时；
 - job 跟踪的是**前台命令**，包括脚本内部用 `&` 启动并行子任务并 `wait` 的情况；只有“启动后立刻返回、把工作留在后台”的命令（如 `nohup cmd &`、`docker run -d`）会让 job 立即结束、只记录启动器。后者用 `ssh_exec` 时必须重定向全部 stdio 并 detach（例如 `nohup scp ... </dev/null >/tmp/scp.log 2>&1 &`），否则 channel 关闭后可能因 `EPIPE`/`SIGPIPE`/`SIGHUP` 退出；
 - 环境变量直接写在命令里：`export FOO=bar && python train.py`；
-- 任务结束后用 `ssh_remove` 删除 `job_dir` 做清理；
+- `job_dir` 和其中的 `output.log` 默认保留供事后检查；除非用户要求，不要删除，清理由用户自行决定；
 - 只支持 POSIX 远端；
 - `ssh_job_start` 以 SSH 登录用户运行，没有 `sudo` / `as_user` 参数，也不会使用连接上保存的 sudo 密码；需要特权时使用 NOPASSWD 或 `ssh_exec`；
 - 在支持 `setsid` 的远端（大多数 Linux/BSD），job 的生命周期独立于工具调用和 SSH 连接；没有 `setsid`（例如基础 macOS）时只能尽力 detach，断开连接可能终止进程。取消 `ssh_exec` 不会停止 job；检测用 `ssh_job_status`，停止用 `ssh_job_stop`，不需要额外的 `job_kill`；
@@ -419,7 +419,6 @@ target：
 | `notify.log_lines` | 每个被选中 target 最多附带的日志行数；默认 40，0 关闭 |
 | `ready` | 服务就绪条件：`command`（退出码 0）或 `regex`（日志匹配），支持 `timeout_ms` / `interval_ms` / `stable_ms` |
 | `success` / `failure` | job 的退出码、process 的日志 regex，或显式成功/失败标记；failure 优先 |
-| `watch_after_ready` | ready 后继续监控；服务退出或命中 failure 时再通知 |
 
 使用流程：
 

@@ -338,12 +338,12 @@ const GLOB_INPUT = {
     include_hidden: {
       type: "boolean",
       description:
-        "Include hidden entries below the search root. Default false. .git and node_modules stay excluded; an explicit path that is itself hidden or named .git/node_modules is searched.",
+        "Include hidden entries below path. Default false. .git and node_modules stay excluded unless path itself points at one.",
     },
     include_ignored: {
       type: "boolean",
       description:
-        "Include files excluded by .gitignore/.ignore (ripgrep only). Default false. find/SFTP fallbacks cannot read ignore files and warn that results may include them; true only suppresses the warning.",
+        "Include files ignored by .gitignore/.ignore (ripgrep only). Default false; find/SFTP fallbacks cannot read ignore files and may include them, which the warnings note.",
     },
   },
   required: ["ssh_id", "pattern"],
@@ -383,12 +383,12 @@ const GREP_INPUT = {
     include_hidden: {
       type: "boolean",
       description:
-        "Include hidden entries below the search root. Default false. .git and node_modules stay excluded; an explicit path that is itself hidden or named .git/node_modules is searched.",
+        "Include hidden entries below path. Default false. .git and node_modules stay excluded unless path itself points at one.",
     },
     include_ignored: {
       type: "boolean",
       description:
-        "Include files excluded by .gitignore/.ignore (ripgrep only). Default false. The grep fallback cannot read ignore files and warns that results may include them; true only suppresses the warning.",
+        "Include files ignored by .gitignore/.ignore (ripgrep only). Default false; the grep fallback cannot read ignore files and may include them, which the warnings note.",
     },
     max_matches: {
       type: "integer",
@@ -460,7 +460,7 @@ const JOB_START_INPUT = {
     command: {
       type: "string",
       description:
-        "Shell command to run detached. Set environment variables inline, for example: export FOO=bar && python train.py. Docker works as a normal command (docker run / docker exec).",
+        "Shell command to run detached. Set environment variables inline, for example: export FOO=bar && python train.py.",
     },
     name: {
       type: "string",
@@ -616,11 +616,6 @@ const WATCH_TARGET_SCHEMA = {
     ready: WATCH_READY_SCHEMA,
     success: WATCH_MATCH_SCHEMA,
     failure: WATCH_MATCH_SCHEMA,
-    watch_after_ready: {
-      type: "boolean",
-      description:
-        "After a ready notification, keep watching until the service exits or matches a failure condition.",
-    },
   },
   required: ["kind", "ssh_id"],
   additionalProperties: false,
@@ -1288,9 +1283,9 @@ export function createSshTools(
     {
       name: "glob",
       description:
-        "Find remote files matching a glob pattern under path (defaults to the remote home). Returns absolute paths for regular files; symbolic links are not followed. " +
-        "Skips hidden entries, .git, and node_modules below the root; with ripgrep also respects .gitignore/.ignore. " +
-        "Chooses one engine and does not rescan on zero results; warnings/incomplete indicate errors or truncation. " +
+        "Find remote files matching a glob pattern under path (defaults to the remote home) and return absolute paths; symlinks are not followed. " +
+        "By default it skips hidden entries, .git, and node_modules, and respects .gitignore/.ignore when ripgrep is available. " +
+        "A zero result is not retried with another engine; check warnings and incomplete before concluding there are no matches. " +
         "Prefer this over find via ssh_exec.",
       input: GLOB_INPUT,
       options: { namespace: "ssh", codemode: true },
@@ -1382,9 +1377,9 @@ export function createSshTools(
     {
       name: "grep",
       description:
-        "Search remote file contents and return path:line:text. Chooses ripgrep or grep and does not rescan on zero matches. " +
-        "Skips hidden entries, .git, and node_modules below the root; with ripgrep also respects .gitignore/.ignore. " +
-        "include filters file names. Invalid patterns are input errors; warnings/incomplete mean results may be partial. " +
+        "Search remote file contents and return path:line:text. " +
+        "By default it skips hidden entries, .git, and node_modules, and respects .gitignore/.ignore under ripgrep. " +
+        "A zero match is final for the selected engine; check warnings and incomplete for partial results, and fix the pattern when the engine rejects it. " +
         "Prefer this over grep via ssh_exec.",
       input: GREP_INPUT,
       options: { namespace: "ssh", codemode: true },
@@ -1497,9 +1492,9 @@ export function createSshTools(
     {
       name: "remove",
       description:
-        "Delete a remote file or directory. Removing a directory requires recursive: true. " +
-        "Use dry_run: true first to see exactly what would be deleted; this tool has its own " +
-        "path-scoped permission prompt instead of running rm through ssh_exec. Removing a symbolic link deletes the link itself, not its target.",
+        "Delete a remote file or directory; removing a directory needs recursive=true. " +
+        "A symlink is deleted itself, never its target. " +
+        "Run with dry_run=true first to see exactly what would be removed.",
       input: REMOVE_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1547,11 +1542,10 @@ export function createSshTools(
     {
       name: "transfer",
       description:
-        "Copy files between the local machine and the remote host over SFTP. " +
-        "direction is upload or download; both file and directory paths are supported. " +
-        "Existing destination files abort the transfer unless overwrite: true. " +
-        "Symbolic links are rejected rather than followed. Single files use a temporary file and atomic replace; a cancelled directory transfer may leave already-completed items. " +
-        "Byte and file progress is reported through the UI while the transfer runs.",
+        "Copy files between the local machine and the remote host over SFTP; files and directories are both supported. " +
+        "Symlinks are rejected rather than followed. " +
+        "Single files land atomically through a temp file, while a cancelled directory transfer can leave completed items behind. " +
+        "Existing destination files abort the transfer unless overwrite=true.",
       input: TRANSFER_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1608,14 +1602,11 @@ export function createSshTools(
     {
       name: "job_start",
       description:
-        "Start a long-running remote command detached from the SSH channel and return a job_id. " +
-        "This tool only starts and reports the job: it does not create a watch or send notifications. Call ssh_watch explicitly for notifications, ssh_job_status for authoritative state and logs, and ssh_job_stop to terminate. " +
-        "Use this for tasks that outlive one tool call instead of raising ssh_exec timeout_ms; it runs as the SSH login user and has no sudo/as_user options or stored sudo password. " +
-        "On hosts with setsid (most Linux/BSD) it survives disconnect/OpenCode restarts; without setsid (for example base macOS) detachment is best-effort. " +
-        "Run a foreground command. Scripts that fan out and wait (for example `&` + `wait`) are fine. Avoid commands that return immediately and leave detached work behind (for example `nohup cmd &`): the job tracks only the launcher; use ssh_exec for those, then watch the resulting process if needed. " +
-        "Only the host process is tracked; containers keep their own lifecycle. " +
-        "Cancelling this call does not stop the job; with setsid, disconnecting does not either. " +
-        "Clean up with ssh_remove on job_dir after the logs are no longer needed. POSIX remotes only.",
+        "Start a long-running remote command detached from the SSH channel and return a job_id; it survives disconnect and OpenCode restarts. " +
+        "Use it instead of raising ssh_exec's timeout_ms. It runs as the SSH login user with no sudo/as_user, and it creates no watch: call ssh_watch for notifications, ssh_job_status for state and logs, ssh_job_stop to terminate. " +
+        "Start one job per independently meaningful task: for independent parallel tasks, start one job each and decide yourself whether and how to group the job_ids into watches; use a fan-out script (& + wait) only when the steps are one unit of work. " +
+        "Only the host process is tracked: a foreground docker run stops with the job, but docker exec only tracks the client, so stopping the job does not reach the container. Commands that return immediately (nohup cmd &, docker run -d, docker exec -d) finish the job at once and leave the real work untracked; for that shape use ssh_exec with redirected stdio, and ssh_watch a pid if you need to know when it ends. " +
+        "Cancelling this call or disconnecting does not stop the job; job_dir is kept for inspection, so do not remove it unless the user asks.",
       input: JOB_START_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1652,11 +1643,9 @@ export function createSshTools(
     {
       name: "job_status",
       description:
-        "Read the authoritative state of a job started by ssh_job_start, or list the 100 most recent jobs when job_id is omitted. " +
-        "This reads the remote job registry only; it does not create or cancel watches and does not show notification subscriptions. A watch being detached or canceled does not change job state. Use ssh_watch_list for watch/notifier state. " +
+        "Read the authoritative state of a job, or list the 100 most recent jobs when job_id is omitted; this reads the remote registry only, and watch/notifier state is reported by ssh_watch_list. " +
         "States: starting, running, finished (has exit_code), stopped (terminated by ssh_job_stop), lost (process gone or the pid no longer belongs to the job), corrupt (missing or invalid meta.json). " +
-        "Pass log_lines to include the tail of output.log. Finished jobs keep their logs until you remove their job_dir with ssh_remove. " +
-        "After reconnecting, use the new ssh_id with the same job_id; job state and logs live on the remote host.",
+        "job_id stays valid across reconnects: state and logs live on the remote host, so pass the new ssh_id with the same job_id.",
       input: JOB_STATUS_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw) => {
@@ -1691,13 +1680,9 @@ export function createSshTools(
     {
       name: "job_stop",
       description:
-        "Terminate a running job with SIGTERM, then SIGKILL after a short grace period. " +
-        "Kills the whole process group when available. Refuses to signal a pid whose command line " +
-        "does not belong to the job, which protects against pid reuse. " +
-        "Only the host process is tracked; containers keep their own lifecycle and are not stopped. " +
-        "A successful stop silently cancels watches for this (ssh_id, job_id): no failed notification is sent, and the watch becomes canceled with targetState=stopped. Notifiers that also watch other targets keep running. " +
-        "already-finished, not-running, and mismatch are reported without side effects and do not cancel watches. " +
-        "Use ssh_job_status to confirm the stopped state. This is the job termination tool; no separate job_kill is needed.",
+        "Terminate a running job: SIGTERM to its process group, then SIGKILL after a short grace period; it refuses to signal a pid that no longer belongs to the job. " +
+        "Only the host process is tracked, so containers keep their own lifecycle and are not stopped. " +
+        "A successful stop silently cancels watches on this (ssh_id, job_id) with no notification, while notifiers watching other targets keep running; already-finished, not-running, and mismatch change nothing and cancel no watches.",
       input: JOB_STOP_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1757,7 +1742,7 @@ export function createSshTools(
             break;
           case "not-running":
             lines.push(
-              `Job ${result.jobId} is no longer running and has no exit code; inspect its job_dir or remove it.`,
+              `Job ${result.jobId} is no longer running and has no exit code; inspect its job_dir.`,
             );
             break;
           case "mismatch":
@@ -1781,11 +1766,12 @@ export function createSshTools(
     {
       name: "watch",
       description:
-        "Observe one or more existing targets and notify this session. A watch never starts, stops, or changes a job/process: use ssh_job_start/ssh_exec for lifecycle, ssh_job_stop to terminate, and ssh_job_status for authoritative job state. " +
-        "Pass targets to create watches, watch_ids to reuse existing watches, or both. Existing watches keep their original conditions. One notifier can combine targets from different hosts. Job targets default log path and name from the job registry; process targets require a live pid/pid_file. Regex conditions need an available log: explicit log_path, or the job's default output.log. " +
-        "A session has at most one non-terminal watch per target: identical conditions reuse it, different conditions are rejected. Terminal watches are history and are not reused; create a new watch instead. Different sessions may create independent watches for the same target, but they share the SSH connection. " +
-        "Use ready for service startup, success/failure for exit codes or log markers, and watch_after_ready=true to continue after readiness. mode=all waits for every target; mode=first closes on the first terminal target. fail_fast and timeout_ms only close the watch; they never stop targets. " +
-        "Watches are in-memory and a plugin restart drops them. An intentional ssh_disconnect silently cancels all watches on that ssh_id; a successful ssh_job_stop does the same for that job. Unexpected connection loss is retried and may later report lost. Use ssh_watch_list to inspect the resulting watchers and notifier state.",
+        "Observe existing job or process targets and notify this session; a watch never starts, stops, or changes anything. " +
+        "Pass targets, watch_ids, or both: each entry gets its own watch, and a session keeps at most one non-terminal watch per target, so identical conditions are reused and different ones are rejected. " +
+        "Watches poll (about every 5s, backing off on errors), and a notifier reports exactly once, when it closes. " +
+        "Without success/failure conditions, job exit code 0 is completed and any other code is failed; a defined success that does not match counts as failed, and a process target with no conditions completes when it exits. " +
+        "Watches live in memory: a plugin restart drops them, ssh_disconnect silently cancels them for that connection, and a successful ssh_job_stop cancels that job's watch. " +
+        "Use ready for service startup, success/failure for exit codes or log markers, and ssh_watch_list to inspect watchers.",
       input: WATCH_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -2376,7 +2362,7 @@ function formatJobInfo(info: JobInfo): string {
   if (info.state === "finished" || info.state === "stopped" || info.state === "lost") {
     lines.push(
       "",
-      "[note] Remove the job directory with ssh_remove when the logs are no longer needed.",
+      "[note] job_dir is retained for inspection; remove it only when the user asks.",
     );
   }
   return lines.join("\n");
@@ -2495,18 +2481,6 @@ function parseWatchTarget(
           `${field}.failure`,
           kind === "process",
         );
-  const watchAfterReady =
-    record.watch_after_ready === undefined
-      ? false
-      : requireBoolean(
-          record.watch_after_ready,
-          `${field}.watch_after_ready`,
-        );
-  if (watchAfterReady && ready === undefined) {
-    throw new Error(
-      `${field}.watch_after_ready requires ${field}.ready.`,
-    );
-  }
   if (
     kind === "process" &&
     logPath === undefined &&
@@ -2533,7 +2507,6 @@ function parseWatchTarget(
       ...(ready !== undefined ? { ready } : {}),
       ...(success !== undefined ? { success } : {}),
       ...(failure !== undefined ? { failure } : {}),
-      watchAfterReady,
     };
   }
 
@@ -2562,7 +2535,6 @@ function parseWatchTarget(
     ...(ready !== undefined ? { ready } : {}),
     ...(success !== undefined ? { success } : {}),
     ...(failure !== undefined ? { failure } : {}),
-    watchAfterReady,
   };
 }
 

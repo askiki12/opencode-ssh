@@ -56,7 +56,6 @@ export interface WatchTargetSpec {
   ready?: ReadyCondition;
   success?: MatchCondition;
   failure?: MatchCondition;
-  watchAfterReady: boolean;
 }
 
 export interface WatchSnapshot {

@@ -89,7 +89,6 @@ interface WatchRecord {
   readyOkSince?: number;
   readyChecks: number;
   readyRegexMatched: boolean;
-  readyNotified: boolean;
   suppress: boolean;
   failures: number;
   intervalMs: number;
@@ -518,7 +517,6 @@ export class WatchService {
       createdTerminal: false,
       readyChecks: 0,
       readyRegexMatched: false,
-      readyNotified: false,
       suppress: false,
       failures: 0,
       intervalMs: this.options.intervalMs,
@@ -612,7 +610,6 @@ export class WatchService {
       ...(spec.failure !== undefined
         ? { failure: cloneMatchCondition(spec.failure) }
         : {}),
-      watchAfterReady: spec.watchAfterReady,
     };
     return result;
   }
@@ -842,17 +839,6 @@ export class WatchService {
       );
       return;
     }
-    if (watch.readyAt !== undefined && watch.spec.watchAfterReady) {
-      this.settle(
-        watch,
-        "failed",
-        fallbackState,
-        "failed",
-        "service exited after becoming ready",
-      );
-      return;
-    }
-
     const outcome = this.evaluateMatchOutcome(
       watch,
       info.exitCode,
@@ -931,17 +917,6 @@ export class WatchService {
       );
       return;
     }
-    if (watch.readyAt !== undefined && watch.spec.watchAfterReady) {
-      this.settle(
-        watch,
-        "failed",
-        "failed",
-        "failed",
-        `${message}; service exited after becoming ready`,
-      );
-      return;
-    }
-
     const outcome = this.evaluateMatchOutcome(watch, undefined, "exited");
     this.settle(
       watch,
@@ -1094,18 +1069,6 @@ export class WatchService {
     watch.readyAt = this.now();
     watch.targetState = "ready";
     watch.lastEvent = "ready";
-    if (watch.spec.watchAfterReady) {
-      if (!watch.readyNotified) {
-        watch.readyNotified = true;
-        this.emit(watch, {
-          type: "ready",
-          watch,
-          at: this.now(),
-          message: "service is ready",
-        });
-      }
-      return;
-    }
     this.settle(watch, "completed", "ready", "ready", "service is ready");
   }
 
@@ -1730,7 +1693,6 @@ function normalizeConditions(spec: WatchTargetSpec): WatchTargetSpec {
           },
         }
       : {}),
-    watchAfterReady: spec.watchAfterReady === true,
   };
 }
 
@@ -1754,7 +1716,6 @@ function canonicalSpec(spec: WatchTargetSpec): string {
     ready: spec.ready,
     success: canonicalMatch(spec.success),
     failure: canonicalMatch(spec.failure),
-    watchAfterReady: spec.watchAfterReady,
   });
 }
 
