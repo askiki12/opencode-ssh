@@ -1,3 +1,4 @@
+import { InvalidInputError } from "./errors.js";
 export interface BuildCommandInput {
   command: string;
   cwd?: string;
@@ -29,7 +30,7 @@ export interface BuiltCommand {
  */
 export function buildRemoteCommand(input: BuildCommandInput): BuiltCommand {
   if (input.command.trim().length === 0) {
-    throw new Error("command must not be empty.");
+    throw new InvalidInputError("command must not be empty.");
   }
 
   // User-provided env wins over the non-interactive defaults.
@@ -40,7 +41,7 @@ export function buildRemoteCommand(input: BuildCommandInput): BuiltCommand {
   const exports = environment
     .map(([name, value]) => {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-        throw new Error(`Invalid environment variable name: ${name}`);
+        throw new InvalidInputError(`Invalid environment variable name: ${name}`);
       }
       return `export ${name}=${shellQuote(value)}`;
     })
@@ -79,7 +80,7 @@ export function shellQuote(value: string): string {
 
 function cwdCommand(value: string): string {
   const cwd = value.trim();
-  if (cwd.length === 0) throw new Error("cwd must not be empty.");
+  if (cwd.length === 0) throw new InvalidInputError("cwd must not be empty.");
   if (cwd === "~") return 'cd -- "$HOME"';
   if (cwd.startsWith("~/")) {
     const rest = cwd.slice(2);

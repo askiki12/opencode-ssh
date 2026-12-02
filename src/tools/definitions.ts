@@ -42,6 +42,7 @@ import {
   type WatchTargetSpec,
 } from "../ssh/watch-types.js";
 import { errorMessage } from "../util.js";
+import { InvalidInputError } from "../ssh/errors.js";
 
 export interface ExecuteContext {
   readonly sessionID: string;
@@ -857,7 +858,7 @@ export function createSshTools(
             "host_key_policy",
           ];
           if (inlineFields.some((field) => input[field] !== undefined)) {
-            throw new Error(
+            throw new InvalidInputError(
               "Use either profile_id or inline connection fields, not both.",
             );
           }
@@ -866,7 +867,7 @@ export function createSshTools(
           host === undefined ||
           (password === undefined) === (privateKeyPath === undefined)
         ) {
-          throw new Error(
+          throw new InvalidInputError(
             "Inline connection requires user, host, and exactly one of password or private_key_path.",
           );
         }
@@ -1229,7 +1230,7 @@ export function createSshTools(
         const sshId = requireString(input.ssh_id, "ssh_id");
         const oldText = requireRawString(input.old_text, "old_text");
         if (oldText.length === 0) {
-          throw new Error("old_text must not be empty.");
+          throw new InvalidInputError("old_text must not be empty.");
         }
         // Empty and whitespace-only replacements are legitimate: an empty
         // string deletes the matched text.
@@ -1565,7 +1566,7 @@ export function createSshTools(
         const sshId = requireString(input.ssh_id, "ssh_id");
         const direction = requireString(input.direction, "direction");
         if (direction !== "upload" && direction !== "download") {
-          throw new Error("direction must be upload or download.");
+          throw new InvalidInputError("direction must be upload or download.");
         }
         const target = await resolveTargetPath(
           dependencies.manager,
@@ -1865,7 +1866,7 @@ export function createSshTools(
           notifierId = optionalString(input.notifier_id);
           watchId = optionalString(input.watch_id);
           if ((notifierId === undefined) === (watchId === undefined)) {
-            throw new Error("Pass exactly one of notifier_id or watch_id.");
+            throw new InvalidInputError("Pass exactly one of notifier_id or watch_id.");
           }
         } catch (error) {
           throw toToolError(error, "SSH_INVALID_INPUT");
@@ -1924,7 +1925,7 @@ export function createSshTools(
           notifierId = optionalString(input.notifier_id);
           watchId = optionalString(input.watch_id);
           if (notifierId !== undefined && watchId !== undefined) {
-            throw new Error("Use either notifier_id or watch_id, not both.");
+            throw new InvalidInputError("Use either notifier_id or watch_id, not both.");
           }
         } catch (error) {
           throw toToolError(error, "SSH_INVALID_INPUT");
@@ -2114,7 +2115,7 @@ export function createSshTools(
         const profileId = requireString(input.profile_id, "profile_id");
         const removed = await dependencies.profiles.remove(profileId);
         if (!removed) {
-          throw new Error(`SSH profile not found: ${profileId}`);
+          throw new InvalidInputError(`SSH profile not found: ${profileId}`);
         }
         dependencies.manager.markProfileStale(profileId);
         return {
@@ -2166,7 +2167,8 @@ export function createSshTools(
 
   // A tool that throws an SshOperationError would otherwise lose its code,
   // hint, and retryable flag before reaching the model, so convert every
-  // failure here. Already-converted ToolErrors are rethrown unchanged.
+  // failure here. Input problems are marked with InvalidInputError; anything
+  // else that escapes is treated as an internal error.
   return tools.map((tool) => ({
     ...tool,
     execute: async (input, context) => {
@@ -2174,7 +2176,7 @@ export function createSshTools(
         return await tool.execute(input, context);
       } catch (error) {
         if (error instanceof ToolError) throw error;
-        throw toToolError(error, "SSH_INVALID_INPUT");
+        throw toToolError(error);
       }
     },
   }));
@@ -2210,7 +2212,10 @@ function toToolError(
     throw new ToolError({ message, metadata });
   }
 
-  const invalid = fallbackCode === "SSH_INVALID_INPUT";
+  const invalid =
+    error instanceof InvalidInputError ||
+    fallbackCode === "SSH_INVALID_INPUT";
+  const code = invalid ? "SSH_INVALID_INPUT" : "SSH_INTERNAL_ERROR";
   const hint = invalid
     ? "Fix the tool input and retry."
     : "Unexpected SSH plugin error; re-check the connection and inputs.";
@@ -2218,13 +2223,13 @@ function toToolError(
     message: [
       errorMessage(error),
       "",
-      `error_code: ${fallbackCode}`,
+      `error_code: ${code}`,
       `retryable: ${invalid ? "no" : "yes"}`,
       "execution_may_have_started: no",
       `hint: ${hint}`,
     ].join("\n"),
     metadata: {
-      errorCode: fallbackCode,
+      errorCode: code,
       retryable: !invalid,
       hint,
       executionMayHaveStarted: false,
@@ -2421,7 +2426,7 @@ function parseWatchInput(
   const targets = parseWatchTargets(input.targets, config);
   const watchIds = parseStringArray(input.watch_ids, "watch_ids");
   if (targets.length === 0 && watchIds.length === 0) {
-    throw new Error("ssh_watch requires at least one target or watch_id.");
+    throw new InvalidInputError("ssh_watch requires at least one target or watch_id.");
   }
 
   const mode =
@@ -2430,7 +2435,7 @@ function parseWatchInput(
       : input.mode === "all" || input.mode === "first"
         ? input.mode
         : (() => {
-            throw new Error("mode must be all or first.");
+            throw new InvalidInputError("mode must be all or first.");
           })();
   const failFast =
     input.fail_fast === undefined
@@ -2441,7 +2446,7 @@ function parseWatchInput(
       ? undefined
       : requirePositiveInteger(input.timeout_ms, "timeout_ms");
   if (timeoutMs !== undefined && timeoutMs > 7 * 24 * 60 * 60 * 1000) {
-    throw new Error("timeout_ms must not exceed 7 days.");
+    throw new InvalidInputError("timeout_ms must not exceed 7 days.");
   }
   const notify = parseWatchNotify(input.notify);
 
@@ -2461,7 +2466,7 @@ function parseWatchTargets(
 ): WatchTargetSpec[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
-    throw new Error("targets must be an array.");
+    throw new InvalidInputError("targets must be an array.");
   }
   return value.map((entry, index) => parseWatchTarget(entry, index, config));
 }
@@ -2476,12 +2481,12 @@ function parseWatchTarget(
   try {
     record = asRecord(value);
   } catch {
-    throw new Error(`${field} must be an object.`);
+    throw new InvalidInputError(`${field} must be an object.`);
   }
 
   const kind = requireString(record.kind, `${field}.kind`);
   if (kind !== "job" && kind !== "process") {
-    throw new Error(`${field}.kind must be job or process.`);
+    throw new InvalidInputError(`${field}.kind must be job or process.`);
   }
   const sshId = requireString(record.ssh_id, `${field}.ssh_id`);
   const name = optionalString(record.name);
@@ -2511,14 +2516,14 @@ function parseWatchTarget(
     logPath === undefined &&
     hasLogRegex(ready, success, failure)
   ) {
-    throw new Error(
+    throw new InvalidInputError(
       `${field}.log_path is required for ready.regex or success/failure regex on a process target.`,
     );
   }
 
   if (kind === "job") {
     if (record.pid !== undefined || record.pid_file !== undefined) {
-      throw new Error(
+      throw new InvalidInputError(
         `${field} is a job target; pid and pid_file are only valid for process targets.`,
       );
     }
@@ -2536,7 +2541,7 @@ function parseWatchTarget(
   }
 
   if (record.job_id !== undefined) {
-    throw new Error(
+    throw new InvalidInputError(
       `${field} is a process target; job_id is only valid for job targets.`,
     );
   }
@@ -2546,7 +2551,7 @@ function parseWatchTarget(
       : requirePositiveInteger(record.pid, `${field}.pid`);
   const pidFile = optionalRemotePath(record.pid_file, `${field}.pid_file`);
   if ((pid === undefined) === (pidFile === undefined)) {
-    throw new Error(
+    throw new InvalidInputError(
       `${field} requires exactly one of pid or pid_file for a process target.`,
     );
   }
@@ -2572,12 +2577,12 @@ function parseWatchReady(
   try {
     record = asRecord(value);
   } catch {
-    throw new Error(`${field} must be an object.`);
+    throw new InvalidInputError(`${field} must be an object.`);
   }
   const command = optionalString(record.command);
   const regex = optionalString(record.regex);
   if ((command === undefined) === (regex === undefined)) {
-    throw new Error(`${field} requires exactly one of command or regex.`);
+    throw new InvalidInputError(`${field} requires exactly one of command or regex.`);
   }
   if (regex !== undefined) compileRegex(regex, `${field}.regex`);
   const timeoutMs =
@@ -2593,13 +2598,13 @@ function parseWatchReady(
       ? config.watchReadyStableMs
       : requireNonNegativeInteger(record.stable_ms, `${field}.stable_ms`);
   if (timeoutMs > 7 * 24 * 60 * 60 * 1000) {
-    throw new Error(`${field}.timeout_ms must not exceed 7 days.`);
+    throw new InvalidInputError(`${field}.timeout_ms must not exceed 7 days.`);
   }
   if (intervalMs > 60 * 60 * 1000) {
-    throw new Error(`${field}.interval_ms must not exceed 1 hour.`);
+    throw new InvalidInputError(`${field}.interval_ms must not exceed 1 hour.`);
   }
   if (stableMs > 60 * 60 * 1000) {
-    throw new Error(`${field}.stable_ms must not exceed 1 hour.`);
+    throw new InvalidInputError(`${field}.stable_ms must not exceed 1 hour.`);
   }
   return {
     ...(command !== undefined ? { command } : {}),
@@ -2619,7 +2624,7 @@ function parseWatchMatch(
   try {
     record = asRecord(value);
   } catch {
-    throw new Error(`${field} must be an object.`);
+    throw new InvalidInputError(`${field} must be an object.`);
   }
   const exitCodes: number[] = [];
   if (record.exit_code !== undefined) {
@@ -2627,7 +2632,7 @@ function parseWatchMatch(
   }
   if (record.exit_codes !== undefined) {
     if (!Array.isArray(record.exit_codes)) {
-      throw new Error(`${field}.exit_codes must be an array.`);
+      throw new InvalidInputError(`${field}.exit_codes must be an array.`);
     }
     for (let index = 0; index < record.exit_codes.length; index += 1) {
       exitCodes.push(
@@ -2641,12 +2646,12 @@ function parseWatchMatch(
   const regex = optionalString(record.regex);
   if (regex !== undefined) compileRegex(regex, `${field}.regex`);
   if (exitCodes.length === 0 && regex === undefined) {
-    throw new Error(
+    throw new InvalidInputError(
       `${field} requires exit_code, exit_codes, or regex.`,
     );
   }
   if (processTarget && exitCodes.length > 0) {
-    throw new Error(
+    throw new InvalidInputError(
       `${field} cannot use exit_code or exit_codes on a process target; use regex.`,
     );
   }
@@ -2666,7 +2671,7 @@ function parseWatchNotify(
   try {
     record = asRecord(value);
   } catch {
-    throw new Error("notify must be an object.");
+    throw new InvalidInputError("notify must be an object.");
   }
   const title = optionalString(record.title);
   const logLines =
@@ -2674,7 +2679,7 @@ function parseWatchNotify(
       ? 40
       : requireInteger(record.log_lines, "notify.log_lines");
   if (logLines < 0 || logLines > 500) {
-    throw new Error("notify.log_lines must be between 0 and 500.");
+    throw new InvalidInputError("notify.log_lines must be between 0 and 500.");
   }
   const logScope =
     record.log_scope === undefined
@@ -2684,7 +2689,7 @@ function parseWatchNotify(
           record.log_scope === "none"
         ? record.log_scope
         : (() => {
-            throw new Error("notify.log_scope must be failed, all, or none.");
+            throw new InvalidInputError("notify.log_scope must be failed, all, or none.");
           })();
   return {
     ...(title !== undefined ? { title } : {}),
@@ -2700,7 +2705,7 @@ function optionalRemotePath(
   const path = optionalString(value);
   if (path === undefined) return undefined;
   if (!path.startsWith("/") && !needsRemoteHome(path)) {
-    throw new Error(`${field} must be absolute or start with "~/".`);
+    throw new InvalidInputError(`${field} must be absolute or start with "~/".`);
   }
   return path;
 }
@@ -2708,7 +2713,7 @@ function optionalRemotePath(
 function parseStringArray(value: unknown, field: string): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
-    throw new Error(`${field} must be an array.`);
+    throw new InvalidInputError(`${field} must be an array.`);
   }
   return value.map((entry, index) =>
     requireString(entry, `${field}[${index}]`),
@@ -2731,7 +2736,7 @@ function compileRegex(value: string, field: string): void {
   try {
     new RegExp(value);
   } catch (error) {
-    throw new Error(`Invalid ${field}: ${errorMessage(error)}`);
+    throw new InvalidInputError(`Invalid ${field}: ${errorMessage(error)}`);
   }
 }
 
@@ -2978,14 +2983,14 @@ function formatDuration(milliseconds: number): string {
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("Tool input must be an object.");
+    throw new InvalidInputError("Tool input must be an object.");
   }
   return value as Record<string, unknown>;
 }
 
 function requireString(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`${field} must be a non-empty string.`);
+    throw new InvalidInputError(`${field} must be a non-empty string.`);
   }
   return value;
 }
@@ -2997,7 +3002,7 @@ function requireString(value: unknown, field: string): string {
  */
 function requireRawString(value: unknown, field: string): string {
   if (typeof value !== "string") {
-    throw new Error(`${field} must be a string.`);
+    throw new InvalidInputError(`${field} must be a string.`);
   }
   return value;
 }
@@ -3005,14 +3010,14 @@ function requireRawString(value: unknown, field: string): string {
 function optionalString(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") {
-    throw new Error("Expected a string value.");
+    throw new InvalidInputError("Expected a string value.");
   }
   return value.length > 0 ? value : undefined;
 }
 
 function requireInteger(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isInteger(value)) {
-    throw new Error(`${field} must be an integer.`);
+    throw new InvalidInputError(`${field} must be an integer.`);
   }
   return value;
 }
@@ -3020,7 +3025,7 @@ function requireInteger(value: unknown, field: string): number {
 function requirePositiveInteger(value: unknown, field: string): number {
   const result = requireInteger(value, field);
   if (result <= 0) {
-    throw new Error(`${field} must be greater than zero.`);
+    throw new InvalidInputError(`${field} must be greater than zero.`);
   }
   return result;
 }
@@ -3028,14 +3033,14 @@ function requirePositiveInteger(value: unknown, field: string): number {
 function requireNonNegativeInteger(value: unknown, field: string): number {
   const result = requireInteger(value, field);
   if (result < 0) {
-    throw new Error(`${field} must be zero or greater.`);
+    throw new InvalidInputError(`${field} must be zero or greater.`);
   }
   return result;
 }
 
 function requireBoolean(value: unknown, field: string): boolean {
   if (typeof value !== "boolean") {
-    throw new Error(`${field} must be a boolean.`);
+    throw new InvalidInputError(`${field} must be a boolean.`);
   }
   return value;
 }
@@ -3045,12 +3050,12 @@ function asStringRecord(
   field: string,
 ): Record<string, string> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${field} must be an object of string values.`);
+    throw new InvalidInputError(`${field} must be an object of string values.`);
   }
   const result: Record<string, string> = {};
   for (const [key, entry] of Object.entries(value)) {
     if (typeof entry !== "string") {
-      throw new Error(`${field}.${key} must be a string.`);
+      throw new InvalidInputError(`${field}.${key} must be a string.`);
     }
     result[key] = entry;
   }
@@ -3061,7 +3066,7 @@ function asHostKeyPolicy(value: unknown): "accept-new" | "strict" | "insecure" {
   if (value === "accept-new" || value === "strict" || value === "insecure") {
     return value;
   }
-  throw new Error("host_key_policy must be accept-new, strict, or insecure.");
+  throw new InvalidInputError("host_key_policy must be accept-new, strict, or insecure.");
 }
 
 function isDefined(value: string | undefined): value is string {

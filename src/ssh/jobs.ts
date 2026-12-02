@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { shellQuote } from "./command.js";
 import { ensureRemoteDir, resolveRemotePath, type SftpLike } from "./files.js";
+import { InvalidInputError } from "./errors.js";
 import type { ExecResult } from "./manager.js";
 
 const posix = path.posix;
@@ -164,7 +165,7 @@ export class JobService {
     const sftp = await this.connections.sftp(sshId);
     const pid = await readNumber(sftp, posix.join(jobDir, "pid"));
     if (pid === undefined) {
-      throw new Error(
+      throw new InvalidInputError(
         `Job ${jobId} has no recorded pid. It may never have started; inspect ${jobDir}.`,
       );
     }
@@ -202,7 +203,7 @@ export class JobService {
 
   private jobDirectory(base: string, jobId: string): string {
     if (!JOB_ID_PATTERN.test(jobId)) {
-      throw new Error(
+      throw new InvalidInputError(
         `Invalid job_id "${jobId}". Expected a value returned by ssh_job_start.`,
       );
     }

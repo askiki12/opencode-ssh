@@ -467,7 +467,12 @@ export class SearchService {
     let incomplete = false;
 
     const visit = async (directory: string): Promise<void> => {
-      if (signal?.aborted) throw new Error("Search aborted.");
+      if (signal?.aborted) throw new SshOperationError("Search aborted.", {
+        code: "SSH_COMMAND_ABORTED",
+        retryable: false,
+        hint: "The caller cancelled the search; no result was returned.",
+        executionMayHaveStarted: false,
+      });
       let entries: Awaited<ReturnType<typeof callSftp>>;
       try {
         entries = await callSftp(sftp, directory);
@@ -477,7 +482,12 @@ export class SearchService {
         return;
       }
       for (const entry of entries) {
-        if (signal?.aborted) throw new Error("Search aborted.");
+        if (signal?.aborted) throw new SshOperationError("Search aborted.", {
+        code: "SSH_COMMAND_ABORTED",
+        retryable: false,
+        hint: "The caller cancelled the search; no result was returned.",
+        executionMayHaveStarted: false,
+      });
         const child = posix.join(directory, entry.filename);
         const relative = relativeTo(options.path, child);
         if (entry.attrs.isDirectory()) {

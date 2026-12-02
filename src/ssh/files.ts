@@ -7,8 +7,8 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Readable, Writable } from "node:stream";
 import type { FileEntryWithStats, Stats } from "ssh2";
+import { InvalidInputError, SshOperationError } from "./errors.js";
 import { errorMessage, expandPath } from "../util.js";
-import { SshOperationError } from "./errors.js";
 
 /**
  * The subset of ssh2's SFTPWrapper used by the file helpers. Keeping it
@@ -85,12 +85,12 @@ export function needsRemoteHome(input: string): boolean {
 export function resolveRemotePath(input: string, home: string): string {
   const value = input.trim();
   if (value.length === 0) {
-    throw new Error("path must not be empty.");
+    throw new InvalidInputError("path must not be empty.");
   }
   if (value === "~") return posix.normalize(home);
   if (value.startsWith("~/")) return posix.join(home, value.slice(2));
   if (value.startsWith("/")) return posix.normalize(value);
-  throw new Error(
+  throw new InvalidInputError(
     `path must be absolute or start with "~/": ${input}`,
   );
 }
@@ -130,16 +130,16 @@ export async function readRemoteFile(
 ): Promise<ReadRemoteFileResult> {
   const stats = await statOrNull(sftp, target);
   if (stats === undefined) {
-    throw new Error(
+    throw new InvalidInputError(
       `File not found: ${target}. Use ssh_write to create it, or check the path with ssh_glob.`,
     );
   }
   if (!stats.isFile()) {
-    throw new Error(`Not a regular file: ${target}`);
+    throw new InvalidInputError(`Not a regular file: ${target}`);
   }
 
   if (options.byteOffset !== undefined && options.offset !== undefined) {
-    throw new Error(
+    throw new InvalidInputError(
       "Use either byte_offset or offset, not both. offset is a line offset from the start; byte_offset reads a byte range.",
     );
   }
@@ -150,7 +150,7 @@ export async function readRemoteFile(
       ? 0
       : Math.max(0, Math.trunc(options.byteOffset));
   if (byteStart > stats.size) {
-    throw new Error(
+    throw new InvalidInputError(
       `byte_offset ${byteStart} is beyond the file size (${stats.size} bytes).`,
     );
   }
@@ -190,7 +190,7 @@ export async function readRemoteFile(
     truncatedByBytes || byteStart > 0 ? null : allLines.length;
   const offset = Math.max(1, Math.trunc(options.offset ?? 1));
   if (lineNumbers && truncatedByBytes && offset > allLines.length) {
-    throw new Error(
+    throw new InvalidInputError(
       `offset ${offset} is beyond the captured prefix (${allLines.length} lines). ` +
         `Use byte_offset=${byteEnd} to continue, or raise max_bytes.`,
     );
@@ -251,17 +251,17 @@ export async function writeRemoteFile(
 ): Promise<WriteRemoteFileResult> {
   const existing = await lstatOrNull(sftp, target);
   if (existing?.isSymbolicLink()) {
-    throw new Error(
+    throw new InvalidInputError(
       `Refusing to write through a symbolic link: ${target}. Resolve the real path first.`,
     );
   }
   if (existing && options.overwrite !== true) {
-    throw new Error(
+    throw new InvalidInputError(
       `File already exists: ${target}. Pass overwrite: true to replace it, or use ssh_edit for a targeted change.`,
     );
   }
   if (existing?.isDirectory()) {
-    throw new Error(`Target is a directory: ${target}`);
+    throw new InvalidInputError(`Target is a directory: ${target}`);
   }
 
   const data = Buffer.from(content, "utf8");
@@ -298,38 +298,38 @@ export async function editRemoteFile(
   options: EditRemoteFileOptions = {},
 ): Promise<EditRemoteFileResult> {
   if (oldText.length === 0) {
-    throw new Error("old_text must not be empty.");
+    throw new InvalidInputError("old_text must not be empty.");
   }
 
   const stats = await lstatOrNull(sftp, target);
   if (stats === undefined) {
-    throw new Error(
+    throw new InvalidInputError(
       `File not found: ${target}. Use ssh_write to create it, or check the path with ssh_glob.`,
     );
   }
   if (stats.isSymbolicLink()) {
-    throw new Error(
+    throw new InvalidInputError(
       `Refusing to edit a symbolic link: ${target}. Resolve the real path first.`,
     );
   }
   if (!stats.isFile()) {
-    throw new Error(`Not a regular file: ${target}`);
+    throw new InvalidInputError(`Not a regular file: ${target}`);
   }
   if (stats.size > MAX_EDIT_BYTES) {
-    throw new Error(
+    throw new InvalidInputError(
       `File is too large to edit safely (${stats.size} bytes, limit ${MAX_EDIT_BYTES}). Use ssh_exec with a dedicated tool instead.`,
     );
   }
 
   const buffer = await call<Buffer>((done) => sftp.readFile(target, done), target);
   if (isBinary(buffer)) {
-    throw new Error(`Refusing to edit a binary file: ${target}`);
+    throw new InvalidInputError(`Refusing to edit a binary file: ${target}`);
   }
 
   const sha256Before = sha256(buffer);
   const expected = options.expectedSha256?.trim().toLowerCase();
   if (expected !== undefined && expected !== sha256Before) {
-    throw new Error(
+    throw new InvalidInputError(
       `SHA-256 mismatch for ${target}. Expected ${expected}, found ${sha256Before}. ` +
         "Re-read the file and retry with the current hash.",
     );
@@ -342,10 +342,10 @@ export async function editRemoteFile(
       oldText.includes("\n") && text.includes("\r\n")
         ? " The file uses CRLF line endings; include \\r\\n in old_text."
         : "";
-    throw new Error(`Text not found in ${target}.${crlfHint}`);
+    throw new InvalidInputError(`Text not found in ${target}.${crlfHint}`);
   }
   if (occurrences > 1 && options.replaceAll !== true) {
-    throw new Error(
+    throw new InvalidInputError(
       `Found ${occurrences} matches in ${target}. Provide more context or set replace_all: true.`,
     );
   }
@@ -397,10 +397,10 @@ export async function removeRemotePath(
 ): Promise<RemoveRemotePathResult> {
   const stats = await lstatOrNull(sftp, target);
   if (!stats) {
-    throw new Error(`Path does not exist: ${target}`);
+    throw new InvalidInputError(`Path does not exist: ${target}`);
   }
   if (stats.isDirectory() && options.recursive !== true) {
-    throw new Error(
+    throw new InvalidInputError(
       `Refusing to remove a directory without recursive: true: ${target}`,
     );
   }
@@ -409,7 +409,7 @@ export async function removeRemotePath(
   if (stats.isDirectory()) {
     const entries = await walkRemote(sftp, target, MAX_REMOVE_ENTRIES);
     if (entries.tooMany) {
-      throw new Error(
+      throw new InvalidInputError(
         `Refusing to remove more than ${MAX_REMOVE_ENTRIES} entries: ${target}`,
       );
     }
@@ -502,7 +502,7 @@ async function uploadEntry(
 ): Promise<void> {
   const stats = await fs.lstat(localPath);
   if (stats.isSymbolicLink()) {
-    throw new Error(`Refusing to upload a symbolic link: ${localPath}`);
+    throw new InvalidInputError(`Refusing to upload a symbolic link: ${localPath}`);
   }
 
   if (stats.isDirectory()) {
@@ -521,22 +521,22 @@ async function uploadEntry(
   }
 
   if (!stats.isFile()) {
-    throw new Error(`Unsupported local file type: ${localPath}`);
+    throw new InvalidInputError(`Unsupported local file type: ${localPath}`);
   }
 
   const existing = await lstatOrNull(sftp, remotePath);
   if (existing?.isSymbolicLink()) {
-    throw new Error(
+    throw new InvalidInputError(
       `Refusing to upload through a symbolic link: ${remotePath}. Resolve the real path first.`,
     );
   }
   if (existing && options.overwrite !== true) {
-    throw new Error(
+    throw new InvalidInputError(
       `Remote file already exists: ${remotePath}. Pass overwrite: true to replace it.`,
     );
   }
   if (existing?.isDirectory()) {
-    throw new Error(`Remote target is a directory: ${remotePath}`);
+    throw new InvalidInputError(`Remote target is a directory: ${remotePath}`);
   }
 
   await ensureRemoteDir(sftp, posix.dirname(remotePath));
@@ -555,7 +555,7 @@ async function uploadEntry(
     if (options.overwrite !== true) {
       const appeared = await lstatOrNull(sftp, remotePath);
       if (appeared) {
-        throw new Error(
+        throw new InvalidInputError(
           `Remote file already exists: ${remotePath}. Pass overwrite: true to replace it.`,
         );
       }
@@ -581,10 +581,10 @@ async function downloadEntry(
 ): Promise<void> {
   const stats = await lstatOrNull(sftp, remotePath);
   if (!stats) {
-    throw new Error(`Remote path does not exist: ${remotePath}`);
+    throw new InvalidInputError(`Remote path does not exist: ${remotePath}`);
   }
   if (stats.isSymbolicLink()) {
-    throw new Error(`Refusing to download a symbolic link: ${remotePath}`);
+    throw new InvalidInputError(`Refusing to download a symbolic link: ${remotePath}`);
   }
 
   if (stats.isDirectory()) {
@@ -605,12 +605,12 @@ async function downloadEntry(
   }
 
   if (!stats.isFile()) {
-    throw new Error(`Unsupported remote file type: ${remotePath}`);
+    throw new InvalidInputError(`Unsupported remote file type: ${remotePath}`);
   }
 
   if (await existsLocally(localPath)) {
     if (options.overwrite !== true) {
-      throw new Error(
+      throw new InvalidInputError(
         `Local file already exists: ${localPath}. Pass overwrite: true to replace it.`,
       );
     }
@@ -820,7 +820,7 @@ export async function ensureRemoteDir(
     const existing = await lstatOrNull(sftp, current);
     if (existing) {
       if (!existing.isDirectory()) {
-        throw new Error(`Not a directory: ${current}`);
+        throw new InvalidInputError(`Not a directory: ${current}`);
       }
       continue;
     }

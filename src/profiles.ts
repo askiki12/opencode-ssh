@@ -1,5 +1,6 @@
 import { SecretBox, type SealedSecret } from "./crypto.js";
 import { expandPath, newId, nowIso } from "./util.js";
+import { InvalidInputError } from "./ssh/errors.js";
 
 const PROFILES_KEY = "profiles";
 let mutationQueue: Promise<unknown> = Promise.resolve();
@@ -139,7 +140,7 @@ export class ProfileStore {
 
     assertAuth(password, privateKeyPath);
     if (privateKeyPassphrase !== undefined && privateKeyPath === undefined) {
-      throw new Error(
+      throw new InvalidInputError(
         "privateKeyPassphrase can only be used with a private key path.",
       );
     }
@@ -150,7 +151,7 @@ export class ProfileStore {
           (profile) => profile.name.toLowerCase() === name.toLowerCase(),
         )
       ) {
-        throw new Error(`An SSH profile named "${name}" already exists.`);
+        throw new InvalidInputError(`An SSH profile named "${name}" already exists.`);
       }
       const duplicate = document.profiles.find((profile) =>
         isEquivalentTarget(profile, {
@@ -162,7 +163,7 @@ export class ProfileStore {
         }),
       );
       if (duplicate) {
-        throw new Error(
+        throw new InvalidInputError(
           `An equivalent SSH profile already exists: ${duplicate.name} ${duplicate.user}@${duplicate.host}:${duplicate.port}.`,
         );
       }
@@ -204,10 +205,10 @@ export class ProfileStore {
 
   async update(id: string, patch: ProfileUpdateInput): Promise<PublicProfile> {
     if (patch.password !== undefined && patch.clearPassword) {
-      throw new Error("Cannot set and clear the password in the same update.");
+      throw new InvalidInputError("Cannot set and clear the password in the same update.");
     }
     if (patch.privateKeyPath !== undefined && patch.clearPrivateKeyPath) {
-      throw new Error(
+      throw new InvalidInputError(
         "Cannot set and clear privateKeyPath in the same update.",
       );
     }
@@ -215,24 +216,24 @@ export class ProfileStore {
       patch.privateKeyPassphrase !== undefined &&
       patch.clearPrivateKeyPassphrase
     ) {
-      throw new Error(
+      throw new InvalidInputError(
         "Cannot set and clear privateKeyPassphrase in the same update.",
       );
     }
     if (patch.sudoPassword !== undefined && patch.clearSudoPassword) {
-      throw new Error(
+      throw new InvalidInputError(
         "Cannot set and clear sudoPassword in the same update.",
       );
     }
     if (patch.password !== undefined && patch.privateKeyPath !== undefined) {
-      throw new Error(
+      throw new InvalidInputError(
         "Provide either password or privateKeyPath, not both.",
       );
     }
 
     return this.mutate((document) => {
       const profile = document.profiles.find((candidate) => candidate.id === id);
-      if (!profile) throw new Error(`SSH profile not found: ${id}`);
+      if (!profile) throw new InvalidInputError(`SSH profile not found: ${id}`);
       const previousUser = profile.user;
       const previousHost = profile.host;
       const previousPort = profile.port;
@@ -258,7 +259,7 @@ export class ProfileStore {
               candidate.name.toLowerCase() === name.toLowerCase(),
           )
         ) {
-          throw new Error(`An SSH profile named "${name}" already exists.`);
+          throw new InvalidInputError(`An SSH profile named "${name}" already exists.`);
         }
         profile.name = name;
       }
@@ -276,7 +277,7 @@ export class ProfileStore {
       if (patch.password !== undefined) {
         const password = optionalSecret(patch.password);
         if (password === undefined) {
-          throw new Error("password cannot be empty; use clearPassword to remove it.");
+          throw new InvalidInputError("password cannot be empty; use clearPassword to remove it.");
         }
         profile.password = this.box.seal(
           password,
@@ -288,7 +289,7 @@ export class ProfileStore {
       if (patch.privateKeyPath !== undefined) {
         const keyPath = optionalText(patch.privateKeyPath);
         if (keyPath === undefined) {
-          throw new Error(
+          throw new InvalidInputError(
             "privateKeyPath cannot be empty; use clearPrivateKeyPath to remove it.",
           );
         }
@@ -303,7 +304,7 @@ export class ProfileStore {
       if (patch.privateKeyPassphrase !== undefined) {
         const passphrase = optionalSecret(patch.privateKeyPassphrase);
         if (passphrase === undefined) {
-          throw new Error(
+          throw new InvalidInputError(
             "privateKeyPassphrase cannot be empty; use clearPrivateKeyPassphrase to remove it.",
           );
         }
@@ -315,7 +316,7 @@ export class ProfileStore {
       if (patch.sudoPassword !== undefined) {
         const sudoPassword = optionalSecret(patch.sudoPassword);
         if (sudoPassword === undefined) {
-          throw new Error(
+          throw new InvalidInputError(
             "sudoPassword cannot be empty; use clearSudoPassword to remove it.",
           );
         }
@@ -334,7 +335,7 @@ export class ProfileStore {
         profile.privateKeyPassphrase !== undefined &&
         profile.privateKeyPath === undefined
       ) {
-        throw new Error(
+        throw new InvalidInputError(
           "privateKeyPassphrase can only be used with a private key path.",
         );
       }
@@ -352,7 +353,7 @@ export class ProfileStore {
           }),
       );
       if (duplicate) {
-        throw new Error(
+        throw new InvalidInputError(
           `An equivalent SSH profile already exists: ${duplicate.name} ${duplicate.user}@${duplicate.host}:${duplicate.port}.`,
         );
       }
@@ -384,7 +385,7 @@ export class ProfileStore {
   async resolve(id: string): Promise<ResolvedProfile> {
     const document = await this.readDocument();
     const profile = document.profiles.find((candidate) => candidate.id === id);
-    if (!profile) throw new Error(`SSH profile not found: ${id}`);
+    if (!profile) throw new InvalidInputError(`SSH profile not found: ${id}`);
 
     const resolved: ResolvedProfile = {
       id: profile.id,
@@ -542,7 +543,7 @@ function secretAad(
 
 function requiredText(value: string, field: string): string {
   const result = value.trim();
-  if (result.length === 0) throw new Error(`${field} must not be empty.`);
+  if (result.length === 0) throw new InvalidInputError(`${field} must not be empty.`);
   return result;
 }
 
@@ -560,7 +561,7 @@ function optionalSecret(value: string | undefined): string | undefined {
 function normalizePort(value: number | undefined): number {
   const port = value ?? 22;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("port must be an integer between 1 and 65535.");
+    throw new InvalidInputError("port must be an integer between 1 and 65535.");
   }
   return port;
 }
@@ -568,7 +569,7 @@ function normalizePort(value: number | undefined): number {
 function normalizePolicy(value: HostKeyPolicy | undefined): HostKeyPolicy {
   if (value === undefined) return "accept-new";
   if (value !== "accept-new" && value !== "strict" && value !== "insecure") {
-    throw new Error("hostKeyPolicy must be accept-new, strict, or insecure.");
+    throw new InvalidInputError("hostKeyPolicy must be accept-new, strict, or insecure.");
   }
   return value;
 }
@@ -580,12 +581,12 @@ function assertAuth(
   const hasPassword = password !== undefined;
   const hasPrivateKey = privateKeyPath !== undefined;
   if (hasPassword && hasPrivateKey) {
-    throw new Error(
+    throw new InvalidInputError(
       "Provide either a password or a private key path, not both.",
     );
   }
   if (!hasPassword && !hasPrivateKey) {
-    throw new Error(
+    throw new InvalidInputError(
       "Provide either a password or a private key path for SSH authentication.",
     );
   }

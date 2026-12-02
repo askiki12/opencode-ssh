@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { shellQuote } from "./command.js";
 import { needsRemoteHome, resolveRemotePath } from "./files.js";
+import { InvalidInputError } from "./errors.js";
 import type { JobInfo, JobService } from "./jobs.js";
 import type { ConnectionManager } from "./manager.js";
 import { errorMessage } from "../util.js";
@@ -143,7 +144,7 @@ export class WatchService {
       const existing = normalized.get(key);
       if (existing !== undefined) {
         if (canonicalSpec(existing) !== canonicalSpec(spec)) {
-          throw new Error(
+          throw new InvalidInputError(
             `The same target appears twice with different watch conditions: ${key}`,
           );
         }
@@ -162,7 +163,7 @@ export class WatchService {
         const existing = this.findReusableWatch(input.sessionID, key);
         if (existing !== undefined) {
           if (canonicalSpec(existing.spec) !== canonicalSpec(spec)) {
-            throw new Error(
+            throw new InvalidInputError(
               `Target ${key} is already watched by ${existing.id} with different conditions. ` +
                 `Reuse ${existing.id} with watch_ids, or call ssh_unwatch first.`,
             );
@@ -174,7 +175,7 @@ export class WatchService {
 
         const reservation = `${input.sessionID}:${key}`;
         if (this.pendingCreations.has(reservation)) {
-          throw new Error(
+          throw new InvalidInputError(
             `A watch for ${key} is already being created; retry after it finishes.`,
           );
         }
@@ -193,13 +194,13 @@ export class WatchService {
       for (const watchId of input.watchIds) {
         const watch = this.watches.get(watchId);
         if (watch === undefined) {
-          throw new Error(`Watch not found: ${watchId}`);
+          throw new InvalidInputError(`Watch not found: ${watchId}`);
         }
         if (watch.sessionID !== input.sessionID) {
-          throw new Error(`Watch not found: ${watchId}`);
+          throw new InvalidInputError(`Watch not found: ${watchId}`);
         }
         if (isTerminal(watch)) {
-          throw new Error(
+          throw new InvalidInputError(
             `Watch ${watchId} is terminal (${watch.lifecycle}) and cannot be reused. Create a new watch instead.`,
           );
         }
@@ -208,7 +209,7 @@ export class WatchService {
 
       const uniqueWatchIds = [...new Set(watchIds)];
       if (uniqueWatchIds.length === 0) {
-        throw new Error("ssh_watch requires targets or watch_ids.");
+        throw new InvalidInputError("ssh_watch requires targets or watch_ids.");
       }
 
       const notifier: NotifierRecord = {
@@ -429,13 +430,13 @@ export class WatchService {
       return { removed: false, watchId };
     }
     if (watch.refCount > 0) {
-      throw new Error(
+      throw new InvalidInputError(
         `Watch ${watchId} is still referenced by ${watch.refCount} notifier(s): ` +
           `${[...watch.notifierIds].join(", ")}. Close those notifiers first.`,
       );
     }
     if (watch.lifecycle === "active") {
-      throw new Error(`Watch ${watchId} is still active; close its notifier first.`);
+      throw new InvalidInputError(`Watch ${watchId} is still active; close its notifier first.`);
     }
     this.stopWatch(watch);
     watch.listeners.clear();
@@ -529,7 +530,7 @@ export class WatchService {
         throw new Error(`Expected a single job status for ${spec.jobId}.`);
       }
       if (info.state === "corrupt") {
-        throw new Error(
+        throw new InvalidInputError(
           `Job ${spec.jobId} has corrupt metadata and cannot be watched.`,
         );
       }
@@ -544,13 +545,13 @@ export class WatchService {
     } else {
       const pid = await this.resolvePid(watch);
       if (pid === undefined) {
-        throw new Error(
+        throw new InvalidInputError(
           `Process target has no readable pid: ${formatTargetLabel(spec)}`,
         );
       }
       const alive = await this.isAlive(spec.sshId, pid);
       if (!alive) {
-        throw new Error(
+        throw new InvalidInputError(
           `Process ${pid} is not running: ${formatTargetLabel(spec)}`,
         );
       }
@@ -564,12 +565,12 @@ export class WatchService {
     }
 
     if (hasRegexConditions(conditions) && watch.logPath === undefined) {
-      throw new Error(
+      throw new InvalidInputError(
         `Regex conditions require a readable log_path: ${formatTargetLabel(spec)}`,
       );
     }
     if (watch.logUnavailable === true && hasRegexConditions(conditions)) {
-      throw new Error(
+      throw new InvalidInputError(
         `Regex conditions require a readable log_path: ${watch.logPath ?? "(none)"}`,
       );
     }
@@ -1671,7 +1672,7 @@ function compileRegex(value: string, field: string): RegExp {
   try {
     return new RegExp(value);
   } catch (error) {
-    throw new Error(`Invalid ${field}: ${errorMessage(error)}`);
+    throw new InvalidInputError(`Invalid ${field}: ${errorMessage(error)}`);
   }
 }
 

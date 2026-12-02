@@ -26,7 +26,7 @@ import {
   looksLikeMissingTty,
   looksLikeSudoPasswordFailure,
 } from "./command.js";
-import { SshOperationError } from "./errors.js";
+import { InvalidInputError, SshOperationError } from "./errors.js";
 
 const { Client } = ssh2;
 
@@ -391,9 +391,7 @@ export class ConnectionManager {
 
   async disconnect(sshId: string): Promise<ConnectionInfo> {
     const connection = this.connections.get(sshId);
-    if (!connection) {
-      throw new Error(`No active SSH connection: ${sshId}`);
-    }
+    if (!connection) throw noActiveConnection(sshId);
     this.connections.delete(sshId);
     const info = publicConnection(connection);
     connection.client.end();
@@ -979,7 +977,7 @@ export class ConnectionManager {
         input.sudoPassword !== undefined ||
         input.hostKeyPolicy !== undefined
       ) {
-        throw new Error(
+        throw new InvalidInputError(
           "When profile_id is provided, do not also provide inline connection fields.",
         );
       }
@@ -993,12 +991,12 @@ export class ConnectionManager {
     const privateKeyPath = input.privateKeyPath;
 
     if ((password === undefined) === (privateKeyPath === undefined)) {
-      throw new Error(
+      throw new InvalidInputError(
         "Provide exactly one of password or private_key_path for SSH authentication.",
       );
     }
     if (privateKeyPath === undefined && input.privateKeyPassphrase !== undefined) {
-      throw new Error(
+      throw new InvalidInputError(
         "private_key_passphrase can only be used with private_key_path.",
       );
     }
@@ -1212,14 +1210,14 @@ function publicConnection(
 
 function requireText(value: string, field: string): string {
   const result = value.trim();
-  if (result.length === 0) throw new Error(`${field} must not be empty.`);
+  if (result.length === 0) throw new InvalidInputError(`${field} must not be empty.`);
   return result;
 }
 
 function normalizePort(value: number | undefined): number {
   const port = value ?? 22;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("port must be an integer between 1 and 65535.");
+    throw new InvalidInputError("port must be an integer between 1 and 65535.");
   }
   return port;
 }
@@ -1230,7 +1228,7 @@ function normalizePolicy(
 ): HostKeyPolicy {
   if (value === undefined) return fallback;
   if (value !== "accept-new" && value !== "strict" && value !== "insecure") {
-    throw new Error("host_key_policy must be accept-new, strict, or insecure.");
+    throw new InvalidInputError("host_key_policy must be accept-new, strict, or insecure.");
   }
   return value;
 }

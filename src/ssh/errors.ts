@@ -48,3 +48,15 @@ export class SshOperationError extends Error {
     }
   }
 }
+
+/**
+ * Marks a failure caused by the caller's input or by the target's observable
+ * state (bad path, ambiguous match, wrong job_id). Anything else that escapes
+ * a tool is treated as an internal error.
+ */
+export class InvalidInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidInputError";
+  }
+}
