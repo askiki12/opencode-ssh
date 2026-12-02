@@ -41,6 +41,14 @@
 
 ### P2（低优先级）
 
+- [ ] **审计日志（暂缓，先埋点）**
+  - 现状：工具执行不产生任何持久记录。OpenCode 的 session transcript 只能回答“这次对话里发生了什么”，回答不了“上周三谁在 db-01 上执行了什么”；watch / job 是异步的，会话关闭后完全没有痕迹。
+  - 价值：SSH 工具的信任成本最高，团队和生产场景需要事后追溯；这也是与现有 SSH MCP 项目的主要差异化方向之一。
+  - 最小实现：只做“事件发射 + 本地 JSONL”，append-only，一行一条。字段至少包含 `ts` / `sessionID` / `agent` / `tool` / `host` / `user` / `command`（脱敏）/ `classification` / `decision` / `approvedBy` / `exitCode` / `duration`。文件权限 `0600`，放在 `config.dataDir` 下并自行轮转；异步写 + 有界队列，绝不阻塞工具执行。
+  - 边界：默认开启、可关闭；不做远程投递、不做签名、不做查询 UI。完整审计系统等有明确使用方再做。
+  - 前置：现在埋点成本最低，core 还集中；等工具数量继续增长，需要在每条执行路径上分别改。
+  - 风险：命令里可能带密码或 token，必须先脱敏；日志文件本身是新的攻击面，权限和轮转要和 `TODO` 里 P1 的 sudo stdin 问题一起考虑。
+
 - [ ] **`fleet_exec`：多机并发执行**
   - 价值：一次调用替代 N 次工具调用；并发上限、`stop_on_error`、rolling 分批、每台独立结果；按 tag 选择可减少提示体积。
   - 前置：profile 目前没有 tag/分组，需要扩展数据模型和 UI。
