@@ -186,7 +186,6 @@ AGENTS.md                     Agent 使用约定（连接复用、profile、exec
 | `cwd` | string | 执行前 `cd` 到该目录 |
 | `env` | object | 额外环境变量（string → string） |
 | `timeout_ms` | integer | 命令超时，默认 120000 |
-| `tty` | boolean | 分配远端 PTY；不提供交互 stdin，写入可选 sudo 密码后关闭 |
 | `non_interactive` | boolean | 可选 pager/颜色守卫；默认 false，设为 true 才会注入 |
 | `max_output_bytes` | integer | stdout / stderr 各自保留的最大字节数 |
 
@@ -201,9 +200,9 @@ AGENTS.md                     Agent 使用约定（连接复用、profile、exec
 
   密码通过 **stdin** 写入，不出现在远端进程命令行里；
 - 工具不会预先校验 sudo 密码；缺失或错误密码只在执行结果中体现，详见 2.11；
-- 当 sudo 报 “no tty present / a terminal is required” 时，会自动用 PTY 重试一次；
-- 所有命令在写入可选 sudo 密码后立即向 stdin 发送 EOF，包括 `tty: true`；因此 `cat`、`read` 或交互提示会收到 EOF，不会一直挂起；
-- `tty: true` 只分配 PTY，不是持久交互式 shell，也没有 send-stdin 工具；它适用于需要 TTY 检测/颜色但不需要持续输入的命令，一次性输入请用 shell 重定向/管道；读 `/dev/tty` 的程序仍可能需要 `timeout_ms`；
+- 当 sudo 报 “no tty present / a terminal is required” 时，会自动用 PTY 重试一次；没有单独的 `tty` 参数；
+- 所有命令在写入可选 sudo 密码后立即向 stdin 发送 EOF；因此 `cat`、`read` 或交互提示会收到 EOF，不会一直挂起；
+- 需要 TTY 的命令（例如只接受 `isatty()` 的程序）请自行在远端用 `script -qec 'cmd' /dev/null` 之类方式创建 PTY；读 `/dev/tty` 的程序仍可能需要 `timeout_ms`；
 - 后台进程会继承 channel 的 stdio；需要常驻时重定向 stdin/stdout/stderr 并 detach，否则 `ssh_exec` 返回或断线后可能退出；`ssh_job_start` 已内置 detach 和日志重定向；
 - 不默认注入 pager/颜色环境；对可能分页的命令（`git log`、`systemctl status`、`man`、`less`）设置 `non_interactive: true`，或通过 `env` 传 `PAGER=cat`、`GIT_PAGER=cat`、`SYSTEMD_PAGER=cat`、`NO_COLOR=1`、`TERM=dumb`；`env` 中的同名变量优先；
 - 命令失败（非 0 退出码）**不会**抛工具错误，而是把 `exit_code`、stdout、stderr 返回给模型，由模型自行判断；
@@ -222,6 +221,14 @@ AGENTS.md                     Agent 使用约定（连接复用、profile、exec
 | errorCode | retryable | executionMayHaveStarted | 建议 |
 | --- | --- | --- | --- |
 | `SSH_NOT_CONNECTED` | yes | no | 调 `ssh_connect` 或复用 `ssh_list` 中的连接 |
+| `SSH_CONNECT_DNS` | yes | no | 检查主机名、DNS 解析或 VPN |
+| `SSH_CONNECT_REFUSED` | yes | no | 检查端口与远端 sshd 是否在监听 |
+| `SSH_CONNECT_TIMEOUT` | yes | no | 检查网络、防火墙和可达性 |
+| `SSH_CONNECT_UNREACHABLE` | yes | no | 检查路由、VPN 或防火墙规则 |
+| `SSH_CONNECT_RESET` | yes | no | 重试；持续出现时查代理、fail2ban |
+| `SSH_CONNECT_AUTH` | no | no | 检查用户名/密码/私钥，必要时 `ssh_profile_update` |
+| `SSH_CONNECT_HOST_KEY` | no | no | 带外核对指纹；确认后使用 `accept-new` |
+| `SSH_CONNECT_FAILED` | yes | no | 检查目标、网络和凭据后重试 |
 | `SSH_COMMAND_TIMEOUT` | yes | yes | 先确认远端状态；长任务改用 `ssh_job_start` |
 | `SSH_CONNECTION_LOST` | yes | yes | 重连后确认远端状态再重试 |
 | `SSH_CHANNEL_NO_EXIT` | yes | yes | 视为可能已执行，先核对结果 |

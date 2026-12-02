@@ -127,7 +127,12 @@ export async function readRemoteFile(
   target: string,
   options: ReadRemoteFileOptions = {},
 ): Promise<ReadRemoteFileResult> {
-  const stats = await call<Stats>((done) => sftp.stat(target, done));
+  const stats = await statOrNull(sftp, target);
+  if (stats === undefined) {
+    throw new Error(
+      `File not found: ${target}. Use ssh_write to create it, or check the path with ssh_glob.`,
+    );
+  }
   if (!stats.isFile()) {
     throw new Error(`Not a regular file: ${target}`);
   }
@@ -154,7 +159,7 @@ export async function readRemoteFile(
     windowBytes === 0
       ? Buffer.alloc(0)
       : byteStart === 0 && !truncatedByBytes
-        ? await call<Buffer>((done) => sftp.readFile(target, done))
+        ? await call<Buffer>((done) => sftp.readFile(target, done), target)
         : await readRange(sftp, target, byteStart, windowBytes);
   const byteEnd = byteStart + buffer.length;
   const lineNumbers = byteStart === 0;
@@ -295,7 +300,12 @@ export async function editRemoteFile(
     throw new Error("old_text must not be empty.");
   }
 
-  const stats = await call<Stats>((done) => sftp.lstat(target, done));
+  const stats = await lstatOrNull(sftp, target);
+  if (stats === undefined) {
+    throw new Error(
+      `File not found: ${target}. Use ssh_write to create it, or check the path with ssh_glob.`,
+    );
+  }
   if (stats.isSymbolicLink()) {
     throw new Error(
       `Refusing to edit a symbolic link: ${target}. Resolve the real path first.`,
@@ -310,7 +320,7 @@ export async function editRemoteFile(
     );
   }
 
-  const buffer = await call<Buffer>((done) => sftp.readFile(target, done));
+  const buffer = await call<Buffer>((done) => sftp.readFile(target, done), target);
   if (isBinary(buffer)) {
     throw new Error(`Refusing to edit a binary file: ${target}`);
   }
@@ -687,8 +697,9 @@ async function atomicWrite(
     .slice(2, 8)}.tmp`;
   await ensureRemoteDir(sftp, posix.dirname(target));
   try {
-    await call<void>((done) =>
-      sftp.writeFile(temporary, data, { mode }, done),
+    await call<void>(
+      (done) => sftp.writeFile(temporary, data, { mode }, done),
+      target,
     );
     await chmodQuietly(sftp, temporary, mode);
     await replaceRemoteFile(sftp, temporary, target);
@@ -710,7 +721,10 @@ async function replaceRemoteFile(
 ): Promise<void> {
   if (typeof sftp.ext_openssh_rename === "function") {
     try {
-      await call<void>((done) => sftp.ext_openssh_rename?.(source, target, done));
+      await call<void>(
+        (done) => sftp.ext_openssh_rename?.(source, target, done),
+        target,
+      );
       return;
     } catch {
       // Fall through to the portable path.
@@ -719,23 +733,23 @@ async function replaceRemoteFile(
 
   const existing = await lstatOrNull(sftp, target);
   if (!existing) {
-    await call<void>((done) => sftp.rename(source, target, done));
+    await call<void>((done) => sftp.rename(source, target, done), target);
     return;
   }
 
   const backup = `${target}.opencode-ssh.${Date.now().toString(36)}.${Math.random()
     .toString(36)
     .slice(2, 8)}.bak`;
-  await call<void>((done) => sftp.rename(target, backup, done));
+  await call<void>((done) => sftp.rename(target, backup, done), target);
   try {
-    await call<void>((done) => sftp.rename(source, target, done));
+    await call<void>((done) => sftp.rename(source, target, done), target);
   } catch (error) {
-    await call<void>((done) => sftp.rename(backup, target, done)).catch(
+    await call<void>((done) => sftp.rename(backup, target, done), target).catch(
       () => undefined,
     );
     throw error;
   }
-  await call<void>((done) => sftp.unlink(backup, done)).catch(() => undefined);
+  await call<void>((done) => sftp.unlink(backup, done), backup).catch(() => undefined);
 }
 
 async function readRange(
@@ -749,8 +763,12 @@ async function readRange(
     end: start + length - 1,
   });
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  try {
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+  } catch (error) {
+    throw withPath(error, target);
   }
   return Buffer.concat(chunks);
 }
@@ -825,12 +843,24 @@ async function chmodQuietly(
   );
 }
 
+async function statOrNull(
+  sftp: SftpLike,
+  target: string,
+): Promise<Stats | undefined> {
+  try {
+    return await call<Stats>((done) => sftp.stat(target, done), target);
+  } catch (error) {
+    if (isNotFound(error)) return undefined;
+    throw error;
+  }
+}
+
 async function lstatOrNull(
   sftp: SftpLike,
   target: string,
 ): Promise<Stats | undefined> {
   try {
-    return await call<Stats>((done) => sftp.lstat(target, done));
+    return await call<Stats>((done) => sftp.lstat(target, done), target);
   } catch (error) {
     if (isNotFound(error)) return undefined;
     throw error;
@@ -849,16 +879,35 @@ async function existsLocally(target: string): Promise<boolean> {
 
 function call<T>(
   run: (done: (error: Error | undefined | null, value?: T) => void) => void,
+  at?: string,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     run((error, value) => {
       if (error) {
-        reject(error);
+        reject(at === undefined ? error : withPath(error, at));
         return;
       }
       resolve(value as T);
     });
   });
+}
+
+/**
+ * Append the target path to SFTP errors that do not mention it, so callers and
+ * the agent can tell which file failed. The errno code is preserved because
+ * isNotFound() and other checks rely on it.
+ */
+function withPath(error: unknown, target: string): Error {
+  const message = errorMessage(error);
+  if (message.includes(target)) return error as Error;
+  const wrapped = new Error(
+    message.length > 0 ? `${message}: ${target}` : `SFTP error: ${target}`,
+  );
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code !== undefined) {
+    (wrapped as { code?: unknown }).code = code;
+  }
+  return wrapped;
 }
 
 function isNotFound(error: unknown): boolean {

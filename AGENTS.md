@@ -48,7 +48,7 @@ ssh_list
 - On a tool failure, read `metadata.errorCode`, `retryable`, `hint`, `recommendedNextTool`, and `executionMayHaveStarted`. If `executionMayHaveStarted` is true, verify remote state before retrying; never blindly re-run migrations, deletes, or deployments.
 - Progress updates are bounded UI hints (tail output, elapsed time, transfer bytes); do not treat them as final output or poll for them.
 - Tool cancellation is best-effort: `ssh_exec` sends a remote KILL then closes the channel; `ssh_glob` / `ssh_grep` / `ssh_transfer` honor the tool signal. Cancelling a call does not stop a detached job; use `ssh_job_stop` for that.
-- `tty: true` only allocates a PTY; there is no send-stdin tool, and stdin closes immediately after an optional sudo password. Use it for TTY detection/color, not prompts or commands that read stdin. Use shell redirection/pipes for one-shot input.
+- There is no `tty` parameter and no send-stdin support: stdin closes immediately after an optional sudo password, so prompts and commands that read stdin get EOF. Use shell redirection/pipes for one-shot input. Sudo that requires a TTY is retried with a PTY automatically; commands that insist on `isatty()` need something like `script -qec 'cmd' /dev/null` on the remote.
 
 ## Remote file operations
 

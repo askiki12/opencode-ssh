@@ -14,6 +14,7 @@ import {
 } from "../ssh/files.js";
 import type { ReadRemoteFileResult } from "../ssh/files.js";
 import type {
+  ConnectInput,
   ConnectionInfo,
   ConnectionManager,
   ExecInput,
@@ -111,12 +112,12 @@ const CONNECT_INPUT = {
       minimum: 1,
       maximum: 65535,
       default: 22,
-      description: "SSH port, default 22.",
+      description: "SSH port.",
     },
     password: {
       type: "string",
       description:
-        "SSH password. Stored encrypted when used with ssh_profile_add; kept only in memory for an inline connection.",
+        "SSH password for an inline connection.",
     },
     private_key_path: {
       type: "string",
@@ -130,13 +131,13 @@ const CONNECT_INPUT = {
     sudo_password: {
       type: "string",
       description:
-        "Password used when ssh_exec requests sudo or switches users. Stored encrypted in a profile, or kept in memory for an inline connection. Connecting does not verify it; a wrong or missing password only shows up when sudo actually runs.",
+        "Password used by ssh_exec for sudo or as_user. Kept in memory for an inline connection.",
     },
     host_key_policy: HOST_KEY_POLICY_SCHEMA,
     force_new: {
       type: "boolean",
       description:
-        "Create a separate connection even if an active connection already exists for the same profile or user@host:port. Default false: reuse the existing ssh_id.",
+        "Create a separate connection even when a matching active one exists. Default false: reuse the existing ssh_id.",
     },
   },
   additionalProperties: false,
@@ -175,12 +176,12 @@ const EXEC_INPUT = {
     sudo: {
       type: "boolean",
       description:
-        "Run through sudo, using the connection's sudo password when one is available. If none is stored, sudo only works when the remote policy is passwordless (NOPASSWD); missing or incorrect passwords appear in exit_code/stderr.",
+        "Run through sudo with the connection's stored sudo password; without one, sudo only works when the remote policy is passwordless (NOPASSWD). A missing or wrong password appears in exit_code/stderr.",
     },
     as_user: {
       type: "string",
       description:
-        "Switch to this user with sudo -u. Implies sudo. Requires a sudo password unless the login user is root.",
+        "Run as this user through sudo -u; implies sudo and needs a sudo password unless the login user is root.",
     },
     cwd: {
       type: "string",
@@ -195,24 +196,19 @@ const EXEC_INPUT = {
       type: "integer",
       minimum: 1000,
       maximum: 3600000,
-      description: "Command timeout in milliseconds. Defaults to the plugin setting.",
-    },
-    tty: {
-      type: "boolean",
-      description:
-        "Allocate a remote PTY for commands that require a terminal but no continuous input. stdin is closed immediately after an optional sudo password; interactive prompts or commands that read stdin will receive EOF. Use shell redirection for one-shot input; sudo is retried with a PTY automatically when needed.",
+      description: "Command timeout in milliseconds; defaults to the plugin setting. Maximum 1 hour.",
     },
     non_interactive: {
       type: "boolean",
       description:
-        "Optional pager/color guard. Set true for commands that may page (git log, systemctl status, man, less): injects PAGER=cat, GIT_PAGER=cat, SYSTEMD_PAGER=cat, NO_COLOR=1, and TERM=dumb. Default false so commands keep their normal terminal behavior.",
+        "Pager guard for commands that may page (git log, systemctl status, man, less): sets PAGER, GIT_PAGER and SYSTEMD_PAGER to cat, plus NO_COLOR=1 and TERM=dumb. Default false keeps normal terminal behavior.",
     },
     max_output_bytes: {
       type: "integer",
       minimum: 1024,
       maximum: 16777216,
       description:
-        "Maximum bytes retained from each of stdout and stderr. Terminal control sequences are stripped; when output exceeds the limit, the beginning and end are kept and the middle is omitted.",
+        "Bytes retained per stream (stdout and stderr separately); control sequences are stripped, and overflow keeps the head and tail.",
     },
   },
   required: ["ssh_id", "command"],
@@ -823,14 +819,9 @@ export function createSshTools(
       name: "connect",
       description:
         "Get or create a persistent SSH connection and return an ssh_id for later ssh_exec calls. " +
-        "By default this tool REUSES an active connection when the profile or inline target matches and authentication material, host-key policy, and sudo password are compatible, and returns the existing ssh_id. " +
-        "Call ssh_list first if you need to inspect active connections. " +
-        "Pass force_new=true only when the user explicitly wants a separate connection. " +
-        "Provide either profile_id or inline user/host plus exactly one of password or private_key_path. " +
-        "Connection failures include the target and a hint for host-not-found/DNS, refused, timeout, or authentication failures. " +
-        "A successful connect verifies SSH authentication only; it does not test sudo. " +
-        "A missing sudo_password does not prove passwordless sudo, and a wrong password is not detected until sudo runs. " +
-        "Reuse also requires the same profile revision; after a connection-affecting profile change, a new connection is created and the old one is marked stale instead of being interrupted.",
+        "Pass profile_id, or inline user/host with exactly one of password or private_key_path. " +
+        "By default it REUSES an active connection with the same profile or user@host:port when credentials, host-key policy, and sudo password are compatible, returning the existing ssh_id; call ssh_list to inspect active connections, and pass force_new=true only when the user explicitly wants a separate connection. " +
+        "Connecting verifies SSH authentication only: sudo_password is not checked until sudo actually runs.",
       input: CONNECT_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -873,7 +864,7 @@ export function createSshTools(
           );
         }
 
-        const info = await dependencies.manager.connect({
+        const connectOptions: ConnectInput = {
           ...(profileId !== undefined ? { profileId } : {}),
           ...(name !== undefined ? { name } : {}),
           ...(user !== undefined ? { user } : {}),
@@ -902,7 +893,10 @@ export function createSshTools(
               })
               .catch(() => undefined);
           },
-        });
+        };
+        const info = await toolError(() =>
+          dependencies.manager.connect(connectOptions),
+        );
 
         return {
           content: formatConnection(
@@ -919,10 +913,9 @@ export function createSshTools(
     {
       name: "disconnect",
       description:
-        "Close an active persistent SSH connection by ssh_id. " +
-        "Watches bound to this ssh_id are canceled silently: no lost notification is sent. " +
-        "A notifier that also watches other connections keeps running with its remaining watches. " +
-        "Unexpected connection loss is different: those watches retry and may later report lost.",
+        "Close an active persistent SSH connection by ssh_id; jobs started with ssh_job_start keep running on the remote host. " +
+        "Watches on this ssh_id are canceled silently (no lost notification), while notifiers watching other connections keep their remaining watches. " +
+        "Do not disconnect connections you did not create or that were reused.",
       input: DISCONNECT_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw) => {
@@ -930,9 +923,9 @@ export function createSshTools(
         const sshId = requireString(input.ssh_id, "ssh_id");
         // Validate before canceling watches, so a bad ssh_id cannot silently
         // discard observation state.
-        dependencies.manager.getInfo(sshId);
+        toolErrorSync(() => dependencies.manager.getInfo(sshId));
         const canceled = dependencies.watches.cancelBySshId(sshId);
-        const info = await dependencies.manager.disconnect(sshId);
+        const info = await toolError(() => dependencies.manager.disconnect(sshId));
         const lines = [
           "SSH connection closed.",
           `ssh_id: ${info.id}`,
@@ -969,9 +962,9 @@ export function createSshTools(
     {
       name: "list",
       description:
-        "List active persistent SSH connections and their ssh_id values. " +
-        "Reuse an existing ssh_id with ssh_exec instead of creating a duplicate connection. " +
-        "Secrets and passwords are never included. A listed connection does not imply that its sudo password is present or valid. Connections marked stale belong to an older profile revision: they keep running in-flight work but are not reused.",
+        "List active persistent SSH connections with ssh_id, target, auth, idle time, and stale/busy flags. " +
+        "`stale` means the profile changed: the connection is not reused but in-flight work continues; `busy` means an ssh_exec channel is active, and SFTP-based tools are not counted. " +
+        "Use these ssh_ids instead of connecting again.",
       input: LIST_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async () => {
@@ -1011,20 +1004,10 @@ export function createSshTools(
     {
       name: "exec",
       description:
-        "Execute a command over a persistent SSH connection. Returns the exit code, stdout, and stderr. " +
-        "Use an ssh_id from ssh_connect or ssh_list; prefer reusing an existing connection instead of connecting again. " +
-        "For long-running foreground work, prefer ssh_job_start (survival across disconnect depends on the remote having setsid); use ssh_exec for short commands or work you explicitly detach. To be notified about a detached process, use ssh_watch with a process target. " +
-        "Each call opens a new channel, so shell state such as cd/export does not persist; use cwd and env instead. " +
-        "tty=true allocates a PTY but does not provide interactive stdin; stdin closes immediately, so use it for TTY detection/color, not for prompts. " +
-        "Background processes inherit the SSH channel's stdout/stderr; if they outlive this call they can hit EPIPE/SIGPIPE or SIGHUP. Redirect stdin/stdout/stderr and detach, or use ssh_job_start. " +
-        "Set sudo=true to run through sudo, or as_user to switch users. " +
-        "sudo uses the sudo password stored on the connection; the password is written to sudo's stdin, never to the command line. " +
-        "The tool does not pre-check sudo: a missing password may still work (NOPASSWD) or fail, and a wrong password is only visible in exit_code/stderr. " +
-        "Terminal control sequences are stripped; long output keeps both the beginning and the end, with separate stdout/stderr byte and truncation counts. " +
-        "Pager/color guards are not injected by default; for pager-prone commands set non_interactive=true or pass PAGER/GIT_PAGER/SYSTEMD_PAGER=cat, NO_COLOR=1, and TERM=dumb via env. " +
-        "On a tool failure, metadata includes errorCode, retryable, hint, recommendedNextTool, and executionMayHaveStarted; if executionMayHaveStarted is true, verify remote state before retrying. " +
-        "Caller cancellation is best-effort: the remote command may still have started, so check executionMayHaveStarted. " +
-        "A non-zero exit code is normal command output, not a tool failure.",
+        "Execute a command over a persistent SSH connection and return exit code, stdout, and stderr. " +
+        "Use it for short commands; for long-running work use ssh_job_start, and for detached work either use ssh_job_start or redirect stdio and watch the pid, because background processes here share the channel and can die of EPIPE/SIGHUP once the call returns. " +
+        "Each call opens a new channel, so cd/export do not persist; use cwd and env. " +
+        "A non-zero exit code is normal output, not a tool failure; on a tool failure check executionMayHaveStarted before retrying, since the remote command may already have run.",
       input: EXEC_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1069,9 +1052,6 @@ export function createSshTools(
               : {}),
             ...(input.timeout_ms !== undefined
               ? { timeoutMs: requireInteger(input.timeout_ms, "timeout_ms") }
-              : {}),
-            ...(input.tty !== undefined
-              ? { tty: requireBoolean(input.tty, "tty") }
               : {}),
             nonInteractive:
               input.non_interactive === undefined
@@ -1131,9 +1111,8 @@ export function createSshTools(
     {
       name: "read",
       description:
-        "Read a remote file. Prefer this over ssh_exec with cat for inspecting files: it is binary-safe, caps how many bytes are returned, and reports the exact byte range. " +
-        "When the whole file is read, it also returns its SHA-256 for use with ssh_edit's expected_sha256, and always reports line endings (CRLF can break Linux scripts/cron). " +
-        "offset is a 1-based line offset only valid when reading from byte 0; for later parts of a large file use byte_offset (0-based), where line numbers are unavailable.",
+        "Read a remote file. Prefer this over ssh_exec with cat for inspecting files: it reports the exact byte range, flags binary files instead of dumping them, and caps how many bytes are returned. " +
+        "When the whole file is read, it also returns its SHA-256 for use with ssh_edit's expected_sha256, and always reports line endings (CRLF can break Linux scripts/cron).",
       input: READ_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw) => {
@@ -1183,11 +1162,10 @@ export function createSshTools(
     {
       name: "write",
       description:
-        "Write a complete remote file as UTF-8 using an atomic temp-file rename. " +
-        "Parent directories are created automatically. " +
-        "By default an existing file is an error; pass overwrite: true to replace it, " +
-        "or use ssh_edit for a targeted change. Content may be empty to create an empty file. Content is written byte-for-byte: line endings are preserved and reported; CRLF may break Linux scripts/cron. " +
-        "POSIX mode is preserved; ownership may become the SSH user, and ACL/xattr are not guaranteed. Refuses symbolic links.",
+        "Write a complete remote file as UTF-8 with an atomic replace, creating parent directories. " +
+        "An existing file is an error unless overwrite=true; prefer ssh_edit for a targeted change. " +
+        "Refuses symlinks and preserves POSIX mode, but ownership may become the SSH user and ACL/xattr are not guaranteed. " +
+        "Content is written byte-for-byte: line endings are preserved and reported, and CRLF can break Linux scripts/cron.",
       input: WRITE_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1234,12 +1212,9 @@ export function createSshTools(
     {
       name: "edit",
       description:
-        "Replace exact text in a remote file and write it atomically. " +
-        "old_text must occur exactly once unless replace_all is true; otherwise the edit fails " +
-        "so an ambiguous change is never applied. old_text must not be empty; new_text may be empty to delete the matched text. " +
-        "Matching is exact, including line endings (CRLF files need \\r\\n in old_text). " +
-        "Returns SHA-256 before/after; expected_sha256 rejects the edit if the file changed after reading. " +
-        "POSIX mode is preserved; ownership may become the SSH user, and ACL/xattr are not guaranteed. Refuses symbolic links.",
+        "Replace exact text in a remote file and write it atomically; matching is exact, including line endings, so CRLF files need \\r\\n in old_text. " +
+        "An ambiguous match fails instead of guessing, and expected_sha256 rejects the edit if the file changed after you read it. " +
+        "Refuses symlinks and preserves POSIX mode, but ownership may become the SSH user and ACL/xattr are not guaranteed.",
       input: EDIT_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -2244,6 +2219,24 @@ function toToolError(
       executionMayHaveStarted: false,
     },
   });
+}
+
+/** Run a promise and convert any failure with toToolError, keeping SSH error metadata. */
+async function toolError<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw toToolError(error);
+  }
+}
+
+/** Synchronous variant of toolError. */
+function toolErrorSync<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    throw toToolError(error);
+  }
 }
 
 function formatConnection(info: ConnectionInfo, title: string): string {

@@ -310,7 +310,13 @@ export class ConnectionManager {
         client.destroy();
         reject(
           hostKeyError
-            ? new Error(hostKeyError)
+            ? new SshOperationError(hostKeyError, {
+                code: "SSH_CONNECT_HOST_KEY",
+                retryable: false,
+                hint: "Verify the host key fingerprint out of band; if it is expected, reconnect with host_key_policy=accept-new or fix the remote key.",
+                recommendedNextTool: "ssh_connect",
+                executionMayHaveStarted: false,
+              })
             : wrap
               ? describeConnectError(error, target)
               : error,
@@ -1054,7 +1060,7 @@ export function normalizeHomeDir(stdout: string): string {
 export function describeConnectError(
   error: Error,
   target: { user: string; host: string; port: number },
-): Error {
+): SshOperationError {
   if (error instanceof SshOperationError) return error;
 
   const message = errorMessage(error);
@@ -1068,18 +1074,39 @@ export function describeConnectError(
     code === "EAI_AGAIN" ||
     /getaddrinfo .*ENOTFOUND|EAI_NONAME|EAI_AGAIN/i.test(message)
   ) {
-    return new Error(
+    return new SshOperationError(
       `${base}: host not found. Check the hostname, DNS, or VPN.${detail}`,
+      {
+        code: "SSH_CONNECT_DNS",
+        retryable: true,
+        hint: "Check the hostname, DNS resolution, or VPN, then retry.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: false,
+      },
     );
   }
   if (code === "ECONNREFUSED" || /ECONNREFUSED/i.test(message)) {
-    return new Error(
+    return new SshOperationError(
       `${base}: connection refused. Check the port and whether SSH is running.${detail}`,
+      {
+        code: "SSH_CONNECT_REFUSED",
+        retryable: true,
+        hint: "Check the port and whether sshd is listening on the remote host.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: false,
+      },
     );
   }
   if (code === "ETIMEDOUT" || /timed out|timeout/i.test(message)) {
-    return new Error(
+    return new SshOperationError(
       `${base}: connection timed out. Check network, firewall, and host reachability.${detail}`,
+      {
+        code: "SSH_CONNECT_TIMEOUT",
+        retryable: true,
+        hint: "Check network, firewall, and host reachability, then retry.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: false,
+      },
     );
   }
   if (
@@ -1087,13 +1114,27 @@ export function describeConnectError(
     code === "ENETUNREACH" ||
     /unreachable|no route to host/i.test(message)
   ) {
-    return new Error(
+    return new SshOperationError(
       `${base}: host or network unreachable. Check routing, VPN, or firewall rules.${detail}`,
+      {
+        code: "SSH_CONNECT_UNREACHABLE",
+        retryable: true,
+        hint: "Check routing, VPN, and firewall rules between you and the host.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: false,
+      },
     );
   }
   if (code === "ECONNRESET" || /connection reset/i.test(message)) {
-    return new Error(
+    return new SshOperationError(
       `${base}: connection was reset before authentication completed.${detail}`,
+      {
+        code: "SSH_CONNECT_RESET",
+        retryable: true,
+        hint: "Retry; if it repeats, check for a proxy, fail2ban, or firewall resetting the handshake.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: false,
+      },
     );
   }
   if (
@@ -1101,14 +1142,36 @@ export function describeConnectError(
       message,
     )
   ) {
-    return new Error(
+    return new SshOperationError(
       `${base}: SSH authentication failed. Check the username, password, or private key.${detail}`,
+      {
+        code: "SSH_CONNECT_AUTH",
+        retryable: false,
+        hint: "Check the username, password, or private key; update the profile with ssh_profile_update if credentials changed.",
+        recommendedNextTool: "ssh_profile_update",
+        executionMayHaveStarted: false,
+      },
     );
   }
   if (/closed before authentication completed/i.test(message)) {
-    return error;
+    return new SshOperationError(message, {
+      code: "SSH_CONNECT_FAILED",
+      retryable: true,
+      hint: "The server closed the connection during the handshake; retry, then check the remote sshd logs and any firewall or fail2ban rules.",
+      recommendedNextTool: "ssh_connect",
+      executionMayHaveStarted: false,
+    });
   }
-  return new Error(`${base}: ${message}`);
+    return new SshOperationError(
+      `${base}: ${message}`,
+      {
+        code: "SSH_CONNECT_FAILED",
+        retryable: true,
+        hint: "Check the target, network, and credentials, then retry.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: false,
+      },
+    );
 }
 
 function authFingerprint(target: ResolvedProfile): string | undefined {
