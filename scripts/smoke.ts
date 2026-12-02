@@ -968,6 +968,18 @@ async function main() {
       /already exists/,
     );
 
+    await assert.rejects(
+      transferPath(sftp, {
+        direction: "upload",
+        localPath: path.join(fileRoot, "missing-local"),
+        remotePath: "/backup/missing",
+      }),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.name === "InvalidInputError" &&
+        /Local path does not exist/.test(error.message),
+    );
+
     const singleUpload = path.join(fileRoot, "single-upload.txt");
     writeFileSync(singleUpload, "single\n");
     symlinkSync(

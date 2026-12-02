@@ -478,10 +478,14 @@ export async function transferPath(
   const localPath = path.resolve(expandPath(options.localPath));
   const totals = { files: 0, bytes: 0 };
 
-  if (options.direction === "upload") {
-    await uploadEntry(sftp, localPath, options.remotePath, options, totals);
-  } else {
-    await downloadEntry(sftp, options.remotePath, localPath, options, totals);
+  try {
+    if (options.direction === "upload") {
+      await uploadEntry(sftp, localPath, options.remotePath, options, totals);
+    } else {
+      await downloadEntry(sftp, options.remotePath, localPath, options, totals);
+    }
+  } catch (error) {
+    throw translateLocalTransferError(error, localPath);
   }
 
   return {
@@ -491,6 +495,33 @@ export async function transferPath(
     files: totals.files,
     bytes: totals.bytes,
   };
+}
+
+/**
+ * Local filesystem failures in a transfer are almost always caller-fixable
+ * (wrong path, unreadable file), so mark them as input errors instead of
+ * letting a bare Node error surface as an internal failure.
+ */
+function translateLocalTransferError(
+  error: unknown,
+  localPath: string,
+): unknown {
+  if (error instanceof InvalidInputError || error instanceof SshOperationError) {
+    return error;
+  }
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "ENOENT") {
+    return new InvalidInputError(`Local path does not exist: ${localPath}`);
+  }
+  if (code === "EACCES" || code === "EPERM") {
+    return new InvalidInputError(
+      `Cannot access local path: ${localPath}. Check its permissions.`,
+    );
+  }
+  if (code === "EISDIR" || code === "ENOTDIR") {
+    return new InvalidInputError(`Invalid local path: ${localPath}`);
+  }
+  return error;
 }
 
 async function uploadEntry(
