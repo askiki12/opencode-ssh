@@ -427,15 +427,7 @@ export class ConnectionManager {
 
   getInfo(sshId: string): ConnectionInfo {
     const connection = this.connections.get(sshId);
-    if (!connection) {
-      throw new SshOperationError(`No active SSH connection: ${sshId}`, {
-        code: "SSH_NOT_CONNECTED",
-        retryable: true,
-        hint: "Call ssh_connect or reuse an active ssh_id from ssh_list.",
-        recommendedNextTool: "ssh_connect",
-        executionMayHaveStarted: false,
-      });
-    }
+    if (!connection) throw noActiveConnection(sshId);
     return publicConnection(connection);
   }
 
@@ -446,9 +438,7 @@ export class ConnectionManager {
    */
   async sftp(sshId: string): Promise<SFTPWrapper> {
     const connection = this.connections.get(sshId);
-    if (!connection) {
-      throw new Error(`No active SSH connection: ${sshId}`);
-    }
+    if (!connection) throw noActiveConnection(sshId);
     if (connection.sftp) return connection.sftp;
 
     const wrapper = await new Promise<SFTPWrapper>((resolve, reject) => {
@@ -478,9 +468,7 @@ export class ConnectionManager {
    */
   async homeDir(sshId: string): Promise<string> {
     const connection = this.connections.get(sshId);
-    if (!connection) {
-      throw new Error(`No active SSH connection: ${sshId}`);
-    }
+    if (!connection) throw noActiveConnection(sshId);
     if (connection.homeDir) return connection.homeDir;
 
     let sftpError: unknown;
@@ -1262,4 +1250,14 @@ function redactSecret(text: string, secret: string | undefined): string {
     result = result.split(candidate).join("[redacted]");
   }
   return result;
+}
+
+function noActiveConnection(sshId: string): SshOperationError {
+  return new SshOperationError(`No active SSH connection: ${sshId}`, {
+    code: "SSH_NOT_CONNECTED",
+    retryable: true,
+    hint: "Call ssh_connect or reuse an active ssh_id from ssh_list.",
+    recommendedNextTool: "ssh_connect",
+    executionMayHaveStarted: false,
+  });
 }

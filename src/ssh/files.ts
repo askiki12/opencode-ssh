@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import type { Readable, Writable } from "node:stream";
 import type { FileEntryWithStats, Stats } from "ssh2";
 import { errorMessage, expandPath } from "../util.js";
+import { SshOperationError } from "./errors.js";
 
 /**
  * The subset of ssh2's SFTPWrapper used by the file helpers. Keeping it
@@ -884,7 +885,9 @@ function call<T>(
   return new Promise<T>((resolve, reject) => {
     run((error, value) => {
       if (error) {
-        reject(at === undefined ? error : withPath(error, at));
+        reject(
+          translateSftpError(at === undefined ? error : withPath(error, at)),
+        );
         return;
       }
       resolve(value as T);
@@ -986,4 +989,39 @@ function lineIndexOf(text: string, characterIndex: number): number {
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, Math.trunc(value)));
+}
+
+/**
+ * SFTP failures arrive as bare ssh2 errors. Leave not-found untouched so the
+ * callers that probe for it keep working, and give connection and permission
+ * failures a code the tool layer can relay.
+ */
+function translateSftpError(error: unknown): unknown {
+  if (isNotFound(error)) return error;
+  const message = errorMessage(error);
+  if (/permission denied|EACCES/i.test(message)) {
+    return new SshOperationError(message, {
+      code: "SSH_PERMISSION_DENIED",
+      retryable: false,
+      hint: "Check the remote file mode and the SSH user's access; use ssh_exec with sudo for privileged paths.",
+      executionMayHaveStarted: false,
+    });
+  }
+  if (
+    /not connected|connection (lost|closed|reset)|channel.*closed|ECONNRESET|EPIPE|ETIMEDOUT|socket hang up/i.test(
+      message,
+    )
+  ) {
+    return new SshOperationError(
+      `SSH connection lost during a file operation: ${message}`,
+      {
+        code: "SSH_CONNECTION_LOST",
+        retryable: true,
+        hint: "Reconnect with ssh_connect, then confirm the remote file state before retrying.",
+        recommendedNextTool: "ssh_connect",
+        executionMayHaveStarted: true,
+      },
+    );
+  }
+  return error;
 }

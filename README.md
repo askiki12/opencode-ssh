@@ -234,6 +234,7 @@ AGENTS.md                     Agent 使用约定（连接复用、profile、exec
 | `SSH_CHANNEL_NO_EXIT` | yes | yes | 视为可能已执行，先核对结果 |
 | `SSH_COMMAND_ABORTED` | no | yes | 调用方主动中止；先确认远端状态 |
 | `SSH_CHANNEL_ERROR` | yes | 视阶段而定 | 检查连接后重试 |
+| `SSH_PERMISSION_DENIED` | no | no | 检查远端文件权限或属主；需要时用 `ssh_exec` + sudo 处理特权路径 |
 | `SSH_INVALID_INPUT` | no | no | 修正参数 |
 | `SSH_INTERNAL_ERROR` | no | no | 检查连接和插件状态 |
 

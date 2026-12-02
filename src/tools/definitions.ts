@@ -821,7 +821,7 @@ const PROFILE_LIST_INPUT = LIST_INPUT;
 export function createSshTools(
   dependencies: ToolDependencies,
 ): readonly ToolDefinition[] {
-  return [
+  const tools: ToolDefinition[] = [
     {
       name: "connect",
       description:
@@ -2163,6 +2163,21 @@ export function createSshTools(
       },
     },
   ];
+
+  // A tool that throws an SshOperationError would otherwise lose its code,
+  // hint, and retryable flag before reaching the model, so convert every
+  // failure here. Already-converted ToolErrors are rethrown unchanged.
+  return tools.map((tool) => ({
+    ...tool,
+    execute: async (input, context) => {
+      try {
+        return await tool.execute(input, context);
+      } catch (error) {
+        if (error instanceof ToolError) throw error;
+        throw toToolError(error, "SSH_INVALID_INPUT");
+      }
+    },
+  }));
 }
 
 function toToolError(
