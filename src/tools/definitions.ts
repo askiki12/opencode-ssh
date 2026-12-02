@@ -786,10 +786,22 @@ const PROFILE_UPDATE_INPUT = {
         "New sudo password. Stored encrypted but not verified by this tool; a wrong password is only detected when sudo runs.",
     },
     host_key_policy: HOST_KEY_POLICY_SCHEMA,
-    clear_password: { type: "boolean" },
-    clear_private_key_path: { type: "boolean" },
-    clear_private_key_passphrase: { type: "boolean" },
-    clear_sudo_password: { type: "boolean" },
+    clear_password: {
+      type: "boolean",
+      description: "Remove the stored password.",
+    },
+    clear_private_key_path: {
+      type: "boolean",
+      description: "Remove the stored private key path.",
+    },
+    clear_private_key_passphrase: {
+      type: "boolean",
+      description: "Remove the stored key passphrase.",
+    },
+    clear_sudo_password: {
+      type: "boolean",
+      description: "Remove the stored sudo password.",
+    },
   },
   required: ["profile_id"],
   additionalProperties: false,
@@ -1839,10 +1851,10 @@ export function createSshTools(
     {
       name: "unwatch",
       description:
-        "Close a notifier or destroy a watch. Pass exactly one of notifier_id or watch_id. " +
-        "With notifier_id, only the notification group is removed; its watches are released but not destroyed. refCount drops, and non-terminal watches become detached, paused, and reusable with ssh_watch watch_ids. A watch shared by another notifier stays active. " +
-        "With watch_id, the watch is destroyed immediately, but only when refCount=0 and it is detached or terminal; an active or still-referenced watch is rejected. " +
-        "Neither form stops a job or process, and neither sends a notification. Partial removal is not supported: to drop one target, close the notifier and create a new one with the remaining watch_ids.",
+        "Close a notifier or destroy one watch; pass exactly one of notifier_id or watch_id. " +
+        "Closing a notifier releases its watches instead of destroying them: they become detached and paused, stay reusable through ssh_watch watch_ids, and any watch that another notifier still references keeps running. " +
+        "Destroying a watch requires it to be detached or terminal and unreferenced; an active or shared watch is rejected. " +
+        "Neither form stops a target or sends a notification, and dropping a single target means closing the notifier and recreating it from the remaining watch_ids.",
       input: WATCH_UNWATCH_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1899,9 +1911,9 @@ export function createSshTools(
     {
       name: "watch_list",
       description:
-        "Show in-memory watch and notifier metadata for this session. This is not a remote job query: it returns no job logs, and targetState is only the last known observation snapshot, which can be stale while detached. Use ssh_job_status for authoritative job state, exit code, and logs. " +
-        "With no filters, returns live notifiers and all watches, including detached, completed, failed, timeout, and canceled watches. notifier_id returns one live notifier and its watches; watch_id returns one watch and its attachedNotifierIds. Filters are mutually exclusive. " +
-        "Only live watching notifiers are listed; closed notifiers are removed. Terminal and detached watches remain until TTL cleanup. Process targets have no ssh_job_status equivalent, so this is their observation-state view.",
+        "Show in-memory watches and notifiers for this session; the result is an observation snapshot, not job state, so use ssh_job_status for authoritative job state, exit codes, and logs. " +
+        "Without filters it lists live notifiers and every watch, including detached and terminal ones that stay until TTL cleanup; notifier_id returns one live notifier with its watches, watch_id returns one watch with its attachedNotifierIds, and the two are mutually exclusive. " +
+        "Closed notifiers are dropped immediately, and for process targets this snapshot is the only state view available.",
       input: WATCH_LIST_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw, context) => {
@@ -1940,10 +1952,8 @@ export function createSshTools(
     {
       name: "profile_add",
       description:
-        "Save a reusable SSH profile. Passwords and passphrases are encrypted at rest with AES-256-GCM. " +
-        "Returns a profile_id for ssh_connect. " +
-        "This tool only writes storage: it does not connect, verify SSH credentials, or test sudo. " +
-        "An omitted sudo_password means no password will be sent later; it does not prove passwordless sudo.",
+        "Save a reusable SSH profile and return its profile_id for ssh_connect. Secrets are encrypted at rest. " +
+        "Saving does not connect, verify the credentials, or test sudo.",
       input: PROFILE_ADD_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw) => {
@@ -1998,9 +2008,9 @@ export function createSshTools(
     {
       name: "profile_update",
       description:
-        "Update an existing SSH profile. Only the provided fields change. Use clear_* flags to remove stored secrets. " +
-        "This tool only updates storage; it does not connect or test the new credentials or sudo password. " +
-        "Connection-affecting changes increment the profile revision and mark existing profile connections stale; they are not disconnected.",
+        "Update an existing SSH profile; only the provided fields change, and clear_* flags remove stored secrets. " +
+        "Saving does not connect or verify the new credentials. " +
+        "Credential, target, or host-key policy changes increment the revision and mark existing connections stale without disconnecting them.",
       input: PROFILE_UPDATE_INPUT,
       options: { namespace: "ssh", codemode: true },
       execute: async (raw) => {
